@@ -1,0 +1,20 @@
+[package]
+name = "obsidian-ld"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian Built-In In-Memory Linker — merges Artifacts, resolves cross-module relocations, and emits ELF/Mach-O/PE executables"
+
+[dependencies]
+obsidian-ar.workspace = true
+obsidian-ir.workspace = true
+obsidian-obj.workspace = true
+obsidian-dwarf.workspace = true
+obsidian-elf.workspace = true
+obsidian-macho.workspace = true
+obsidian-coff.workspace = true
+obsidian-wasm-bin.workspace = true
+
+[dev-dependencies]
+obsidian-codegen-x86.workspace = true
+obsidian-codegen-aarch64.workspace = true

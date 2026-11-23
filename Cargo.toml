@@ -7,54 +7,83 @@ description = "Obsidian Compiler Backend Suite — 1:1 Silicon ISAs, .obs Bedroc
 
 [dependencies]
 obsidian-ir.workspace = true
+obsidian-opt.workspace = true
 obsidian-abi.workspace = true
 obsidian-regalloc.workspace = true
 obsidian-obj.workspace = true
 obsidian-elf.workspace = true
 obsidian-macho.workspace = true
 obsidian-coff.workspace = true
+obsidian-wasm-bin.workspace = true
+obsidian-ar.workspace = true
+obsidian-dwarf.workspace = true
 obsidian-ld.workspace = true
 obsidian-codegen-x86.workspace = true
 obsidian-codegen-aarch64.workspace = true
+obsidian-codegen-systemz.workspace = true
+obsidian-codegen-m68k.workspace = true
 obsidian-isa-x86.workspace = true
 obsidian-isa-systemz.workspace = true
 obsidian-isa-m68k.workspace = true
 obsidian-isa-aarch64.workspace = true
+obsidian-jit = { workspace = true, optional = true }
+
+[dev-dependencies]
+obsidian-jit.workspace = true
+
+[features]
+jit = ["dep:obsidian-jit"]
 
 [workspace]
 members = [
     ".",
-    "crates/isa/obsidian-isa-x86",
-    "crates/isa/obsidian-isa-systemz",
-    "crates/isa/obsidian-isa-m68k",
-    "crates/isa/obsidian-isa-aarch64",
-    "crates/obsidian-ir",
-    "crates/obsidian-abi",
-    "crates/obsidian-regalloc",
-    "crates/obj/obsidian-obj",
-    "crates/obj/obsidian-elf",
-    "crates/obj/obsidian-macho",
-    "crates/obj/obsidian-coff",
-    "crates/obj/obsidian-ld",
-    "crates/codegen/obsidian-codegen-x86",
-    "crates/codegen/obsidian-codegen-aarch64",
+    "crates/isa/x86",
+    "crates/isa/systemz",
+    "crates/isa/m68k",
+    "crates/isa/aarch64",
+    "crates/ir",
+    "crates/opt",
+    "crates/abi",
+    "crates/regalloc",
+    "crates/obj/obj",
+    "crates/obj/elf",
+    "crates/obj/macho",
+    "crates/obj/coff",
+    "crates/obj/wasm-bin",
+    "crates/obj/ar",
+    "crates/obj/dwarf",
+    "crates/obj/ld",
+    "crates/obj/jit",
+    "crates/codegen/x86",
+    "crates/codegen/aarch64",
+    "crates/codegen/systemz",
+    "crates/codegen/m68k",
+    "crates/cli",
 ]
 default-members = [
     ".",
-    "crates/isa/obsidian-isa-x86",
-    "crates/isa/obsidian-isa-systemz",
-    "crates/isa/obsidian-isa-m68k",
-    "crates/isa/obsidian-isa-aarch64",
-    "crates/obsidian-ir",
-    "crates/obsidian-abi",
-    "crates/obsidian-regalloc",
-    "crates/obj/obsidian-obj",
-    "crates/obj/obsidian-elf",
-    "crates/obj/obsidian-macho",
-    "crates/obj/obsidian-coff",
-    "crates/obj/obsidian-ld",
-    "crates/codegen/obsidian-codegen-x86",
-    "crates/codegen/obsidian-codegen-aarch64",
+    "crates/isa/x86",
+    "crates/isa/systemz",
+    "crates/isa/m68k",
+    "crates/isa/aarch64",
+    "crates/ir",
+    "crates/opt",
+    "crates/abi",
+    "crates/regalloc",
+    "crates/obj/obj",
+    "crates/obj/elf",
+    "crates/obj/macho",
+    "crates/obj/coff",
+    "crates/obj/wasm-bin",
+    "crates/obj/ar",
+    "crates/obj/dwarf",
+    "crates/obj/ld",
+    "crates/obj/jit",
+    "crates/codegen/x86",
+    "crates/codegen/aarch64",
+    "crates/codegen/systemz",
+    "crates/codegen/m68k",
+    "crates/cli",
 ]
 resolver = "3"
 
@@ -64,17 +93,24 @@ edition = "2024"
 license = "Apache-2.0 OR MIT"
 
 [workspace.dependencies]
-obsidian-isa-x86 = { path = "crates/isa/obsidian-isa-x86" }
-obsidian-isa-systemz = { path = "crates/isa/obsidian-isa-systemz" }
-obsidian-isa-m68k = { path = "crates/isa/obsidian-isa-m68k" }
-obsidian-isa-aarch64 = { path = "crates/isa/obsidian-isa-aarch64" }
-obsidian-ir = { path = "crates/obsidian-ir" }
-obsidian-abi = { path = "crates/obsidian-abi" }
-obsidian-regalloc = { path = "crates/obsidian-regalloc" }
-obsidian-obj = { path = "crates/obj/obsidian-obj" }
-obsidian-elf = { path = "crates/obj/obsidian-elf" }
-obsidian-macho = { path = "crates/obj/obsidian-macho" }
-obsidian-coff = { path = "crates/obj/obsidian-coff" }
-obsidian-ld = { path = "crates/obj/obsidian-ld" }
-obsidian-codegen-x86 = { path = "crates/codegen/obsidian-codegen-x86" }
-obsidian-codegen-aarch64 = { path = "crates/codegen/obsidian-codegen-aarch64" }
+obsidian-isa-x86 = { path = "crates/isa/x86" }
+obsidian-isa-systemz = { path = "crates/isa/systemz" }
+obsidian-isa-m68k = { path = "crates/isa/m68k" }
+obsidian-isa-aarch64 = { path = "crates/isa/aarch64" }
+obsidian-ir = { path = "crates/ir" }
+obsidian-opt = { path = "crates/opt" }
+obsidian-abi = { path = "crates/abi" }
+obsidian-regalloc = { path = "crates/regalloc" }
+obsidian-obj = { path = "crates/obj/obj" }
+obsidian-elf = { path = "crates/obj/elf" }
+obsidian-macho = { path = "crates/obj/macho" }
+obsidian-coff = { path = "crates/obj/coff" }
+obsidian-wasm-bin = { path = "crates/obj/wasm-bin" }
+obsidian-ar = { path = "crates/obj/ar" }
+obsidian-dwarf = { path = "crates/obj/dwarf" }
+obsidian-ld = { path = "crates/obj/ld" }
+obsidian-jit = { path = "crates/obj/jit" }
+obsidian-codegen-x86 = { path = "crates/codegen/x86" }
+obsidian-codegen-aarch64 = { path = "crates/codegen/aarch64" }
+obsidian-codegen-systemz = { path = "crates/codegen/systemz" }
+obsidian-codegen-m68k = { path = "crates/codegen/m68k" }

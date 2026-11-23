@@ -7,19 +7,26 @@ name = "obsidian"
 version = "0.1.0"
 dependencies = [
  "obsidian-abi",
+ "obsidian-ar",
  "obsidian-codegen-aarch64",
+ "obsidian-codegen-m68k",
+ "obsidian-codegen-systemz",
  "obsidian-codegen-x86",
  "obsidian-coff",
+ "obsidian-dwarf",
  "obsidian-elf",
  "obsidian-ir",
  "obsidian-isa-aarch64",
  "obsidian-isa-m68k",
  "obsidian-isa-systemz",
  "obsidian-isa-x86",
+ "obsidian-jit",
  "obsidian-ld",
  "obsidian-macho",
  "obsidian-obj",
+ "obsidian-opt",
  "obsidian-regalloc",
+ "obsidian-wasm-bin",
 ]
 
 [[package]]
@@ -34,12 +41,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "obsidian-ar"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+ "obsidian-obj",
+]
+
+[[package]]
+name = "obsidian-cli"
+version = "0.1.0"
+dependencies = [
+ "obsidian",
+]
+
+[[package]]
 name = "obsidian-codegen-aarch64"
 version = "0.1.0"
 dependencies = [
  "obsidian-abi",
  "obsidian-ir",
  "obsidian-isa-aarch64",
+ "obsidian-obj",
+ "obsidian-regalloc",
+]
+
+[[package]]
+name = "obsidian-codegen-m68k"
+version = "0.1.0"
+dependencies = [
+ "obsidian-abi",
+ "obsidian-elf",
+ "obsidian-ir",
+ "obsidian-isa-m68k",
+ "obsidian-obj",
+ "obsidian-regalloc",
+]
+
+[[package]]
+name = "obsidian-codegen-systemz"
+version = "0.1.0"
+dependencies = [
+ "obsidian-abi",
+ "obsidian-elf",
+ "obsidian-ir",
+ "obsidian-isa-systemz",
  "obsidian-obj",
  "obsidian-regalloc",
 ]
@@ -61,6 +107,14 @@ version = "0.1.0"
 dependencies = [
  "obsidian-codegen-aarch64",
  "obsidian-codegen-x86",
+ "obsidian-ir",
+ "obsidian-obj",
+]
+
+[[package]]
+name = "obsidian-dwarf"
+version = "0.1.0"
+dependencies = [
  "obsidian-ir",
  "obsidian-obj",
 ]
@@ -96,16 +150,27 @@ name = "obsidian-isa-x86"
 version = "0.1.0"
 
 [[package]]
+name = "obsidian-jit"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+ "obsidian-obj",
+]
+
+[[package]]
 name = "obsidian-ld"
 version = "0.1.0"
 dependencies = [
+ "obsidian-ar",
  "obsidian-codegen-aarch64",
  "obsidian-codegen-x86",
  "obsidian-coff",
+ "obsidian-dwarf",
  "obsidian-elf",
  "obsidian-ir",
  "obsidian-macho",
  "obsidian-obj",
+ "obsidian-wasm-bin",
 ]
 
 [[package]]
@@ -126,6 +191,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obsidian-opt"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+]
+
+[[package]]
 name = "obsidian-regalloc"
 version = "0.1.0"
 dependencies = [
@@ -135,4 +207,12 @@ dependencies = [
  "obsidian-isa-m68k",
  "obsidian-isa-systemz",
  "obsidian-isa-x86",
+]
+
+[[package]]
+name = "obsidian-wasm-bin"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+ "obsidian-obj",
 ]

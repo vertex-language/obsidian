@@ -1,0 +1,16 @@
+[package]
+name = "obsidian-codegen-systemz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian IBM SystemZ (s390x) Code Generator — lowers .obs Bedrock SSA IR to Big-Endian z/Architecture machine code & ELF64 Artifacts"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-abi.workspace = true
+obsidian-regalloc.workspace = true
+obsidian-isa-systemz.workspace = true
+obsidian-obj.workspace = true
+
+[dev-dependencies]
+obsidian-elf.workspace = true

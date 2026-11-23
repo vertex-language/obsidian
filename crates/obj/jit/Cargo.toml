@@ -1,0 +1,10 @@
+[package]
+name = "obsidian-jit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian In-Memory W^X JIT Engine — page-aligned execution, trampoline/GOT synthesis, and relocation patching"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-obj.workspace = true

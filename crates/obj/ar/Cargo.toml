@@ -1,0 +1,10 @@
+[package]
+name = "obsidian-ar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] Static Archive Writer — Unix GNU/BSD .a and Windows COFF .lib archives with symbol tables"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-obj.workspace = true

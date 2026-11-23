@@ -1,0 +1,13 @@
+[package]
+name = "obsidian-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone CLI for Obsidian (.obs IR verifier, optimizer, native object compiler, and live W^X JIT runner)"
+
+[[bin]]
+name = "obsidian"
+path = "src/main.rs"
+
+[dependencies]
+obsidian = { path = "../..", features = ["jit"] }

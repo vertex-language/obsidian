@@ -1,0 +1,10 @@
+[package]
+name = "obsidian-wasm-bin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian From-Scratch WebAssembly Binary (.wasm) Emitter — standard sections (Type/Import/Function/Memory/Global/Export/Code/Data) and relocatable linking v2 custom sections"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-obj.workspace = true

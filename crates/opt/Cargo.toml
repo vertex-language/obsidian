@@ -1,0 +1,9 @@
+[package]
+name = "obsidian-opt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian SSA Optimization Pipeline — Mem2Reg, Constant Folding, Algebraic Simplification, GVN/CSE, DCE, CFG Cleanup, and Small-Function Inlining"
+
+[dependencies]
+obsidian-ir.workspace = true

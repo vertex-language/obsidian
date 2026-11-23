@@ -1,0 +1,10 @@
+[package]
+name = "obsidian-dwarf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] DWARF v4 Line Tables (.debug_line), CFI Unwind Tables (.eh_frame), and Windows x64 Unwind (.pdata/.xdata)"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-obj.workspace = true

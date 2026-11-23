@@ -1,93 +1,160 @@
-# Obsidian Compiler Infrastructure (`obsidian`)
+# Obsidian
 
-**A `#![no_std]`-first, zero-dependency, hardware-faithful compiler infrastructure in Rust—from `.obs` Bedrock SSA IR to native machine code (`x86_64`, `AArch64`, `SystemZ`, `M68k`), relocatable object files (`ELF`, `Mach-O`, `COFF`), and linked executables.**
+**Obsidian** is a zero-dependency, `#![no_std]`-first native compiler backend suite written in Rust (Edition 2024). It provides everything from an SSA intermediate representation (`.obs` text & `.obsbc` binary bitcode) and optimizing mid-end/LTO pipeline through calling-convention lowering, register allocation, hardware-accurate instruction encoding, native object/executable emission, static/dynamic linking, DWARF/unwind metadata, and an in-memory `W^X` JIT — with **zero external crates** and no LLVM or system-linker requirement.
 
-- **Architecture & Target Specification:** [docs/proposed_obsidian.md](docs/proposed_obsidian.md)
-- **`.obs` SSA Bedrock IR Specification:** [docs/proposed_obsidian_ir.md](docs/proposed_obsidian_ir.md)
-- **Live macOS ARM64 End-to-End Integration Suite:** [tests/e2e_macos.rs](tests/e2e_macos.rs)
+## Pipeline Overview
 
----
+```text
+  .obs text / .obsbc bitcode / Rust Builder API
+                      │
+                      ▼
+               obsidian-ir          16-byte SSA InstNode arena, verifier, parser & bitcode
+                      │
+                      ▼
+               obsidian-opt         SROA, mem2reg, simplify, SCCP, CSE, LICM, memopt, TCO,
+                      │             DCE, inlining, cold outlining, and whole-program LTO
+                      ▼
+         obsidian-abi + regalloc    Target calling conventions & hardware-aware linear scan
+                      │
+                      ▼
+           obsidian-codegen-*       x86-64, AArch64, SystemZ (s390x), M68k ISel & asm emit
+                      │             (backed by 1:1 silicon encoders in obsidian-isa-*)
+                      ▼
+       obsidian-obj + obsidian-dwarf Format-agnostic Artifact, DWARF .debug_line, .eh_frame/.pdata
+                      │
+          ┌───────────┼──────────────┬──────────────┐
+          ▼           ▼              ▼              ▼
+    obsidian-elf  obsidian-macho  obsidian-coff  obsidian-jit
+    obsidian-ar   obsidian-ld     obsidian-wasm-bin
+    (.o/.a/.so/   (.o/.dylib/     (.obj/.exe/    (In-memory W^X
+     ELF exe)      Mach-O/fat)     PE/DLL/.wasm)  execution)
+```
 
-## Core Design Principles
+## Features
 
-1. **Layer 0 — 1:1 Silicon Truth (`crates/isa/*`):**
-   - Every `obsidian-isa-<arch>` crate (`obsidian-isa-x86`, `obsidian-isa-aarch64`, `obsidian-isa-systemz`, `obsidian-isa-m68k`) is `#![no_std]`, zero-dependency, and `const`-evaluatable.
-   - Contains **zero** compiler pseudo-instructions, **zero** virtual registers, and **zero** synthetic macros—only physical registers, hardware condition codes, addressing modes, static `InstDesc` tables, micro-architectural legality queries (`uarch`), and stateless 1-instruction byte/word encoders (`encode`).
-2. **Layer 1 — Universal `.obs` SSA Bedrock IR (`crates/obsidian-ir`):**
-   - Frontends lower once into `obsidian-ir` (`ir::Module`, `ir::Target`, `ir::Function`, `ir::Block`, `ir::Value`, `ir::Sym`, `ir::Type`, `ir::Opcode`) using the **10 Bedrock types** (`i1`, `i8..i128`, `f32`, `f64`, `ptr`, `v128`), namespaced opcodes (`i64.add`, `ptr.add`, `i64.load`), and **Basic Block Parameters** (no `phi` nodes).
-   - Every instruction node (`ir::InstNode`) is a fixed **16-byte** `#[repr(C, align(16))]` struct in a contiguous arena (`4` instructions per 64-byte L1 cache line), where `ir::Value(i)` is the direct array index `insts[i]`.
-3. **Layer 2 — Static Hardware Oracle, Smart Downstream Packing (`abi`, `regalloc`, `codegen`):**
-   - Calling conventions (`obsidian-abi`), linear-scan register allocation (`obsidian-regalloc`), and per-CPU code generators (`obsidian-codegen-x86`, `obsidian-codegen-aarch64`) query `use_count` in $O(1)$ to pack multi-node IR patterns into native addressing modes (SIB `[base + index*scale + disp]`, `LEA`, inline barrel-shifted `ADD`, 128-bit `LDP`/`STP` pairs, flagless `CBZ`/`CBNZ`, and branchless `CMOVcc`/`CSEL`).
-4. **Layer 3 — From-Scratch Binary Containers & Built-In Linker (`crates/obj/*`):**
-   - `obsidian-obj`, `obsidian-elf`, `obsidian-macho`, `obsidian-coff`, and `obsidian-ld` serialize relocatable `.o`/`.obj` files, Universal Fat Binaries (`FAT_MAGIC`), and standalone linked executables (`ELF64` and `PE32+` `.exe`) directly from memory without external assemblers.
+- **Zero external dependencies**: Core compiler, optimizer, register allocator, ISA encoders, object writers, and linker depend only on `core` + `alloc` (`#![no_std]`). Only `obsidian-jit` and `obsidian-cli` use `std`.
+- **Compact `.obs` Bedrock SSA IR** (`obsidian-ir`):
+  - Flat 16-byte `InstNode` arena with block-parameter SSA (no phi-node fragility), multi-value returns, `i1`–`i128`, `f32`/`f64`, `ptr`, and portable 128-bit SIMD (`v128`).
+  - Atomics & memory fences, thread-local storage (native & emulated TLS), C variadics, `call.unwind` / `resume.unwind`, and inline/global assembly.
+  - Lossless `.obs` text parser/formatter, `.obsbc` binary bitcode codec, and strict dominance/type verifier.
+- **SSA Optimizer & LTO** (`obsidian-opt`):
+  - Six optimization levels: `-O0` (`None`), `-O1` (`Basic`), `-Os` (`Size`), `-Oz` (`SizeMin`), `-O2` (`Default`), and `-O3` (`Aggressive`), plus per-function `opt(none|size|minsize|speed)` and `inline(...)` / `cold` attributes.
+  - Passes: `simplify_cfg` (with RPO & hot/cold block layout), `sroa` (including constant-length stack `memcopy`/`memfill` scalarization), `mem2reg` (including `i128`/`v128` & `br_table` critical-edge splitting), `simplify`, `sccp`, `cse`, `licm`, `memopt` (store-to-load forwarding & DSE), `tco`, `dce`, single/multi-block `inline`, `-Oz` cold outlining, and multi-module `lto` (IR merging, vtable devirtualization, IPSCCP, dead-symbol pruning).
+- **1:1 Silicon ISAs & Backends**:
+  - **x86-64** (`obsidian-isa-x86`, `obsidian-codegen-x86`): SIB/LEA addressing fusion, macro-fusion awareness, SSE2–AVX2/BMI/FMA/PCLMUL subtarget dispatch, Intel & AT&T assembly emission.
+  - **AArch64** (`obsidian-isa-aarch64`, `obsidian-codegen-aarch64`): barrel-shifter fusion, `LDP`/`STP` pairing, `LogicalImm` bitmask encoding, `CBZ`/`CBNZ` flagless branches, NEON `v128`, GAS assembly emission.
+  - **IBM SystemZ / s390x** (`obsidian-isa-systemz`, `obsidian-codegen-systemz`): big-endian 64-bit z/Architecture instruction encoder & ELF64 backend.
+  - **Motorola 68000** (`obsidian-isa-m68k`, `obsidian-codegen-m68k`): big-endian 32-bit split address/data-register (`A0`–`A7` / `D0`–`D7`) backend.
+- **From-Scratch Object Formats, Linker, Debug Info & JIT**:
+  - **ELF64** (`obsidian-elf`): relocatable `.o` read/write, static/dynamic/PIE executables, shared libraries (`.so`).
+  - **Mach-O 64** (`obsidian-macho`): relocatable `.o` read/write, executables, `MH_DYLIB` shared libraries (export trie, `LC_DYLD_CHAINED_FIXUPS`, ad-hoc code signing), and Universal Fat binaries.
+  - **PE/COFF** (`obsidian-coff`): relocatable `.obj` read/write, PE32+ executables & DLLs, `.pdata`/`.xdata` SEH unwind tables.
+  - **WebAssembly** (`obsidian-wasm-bin`): relocatable `.wasm` object writer.
+  - **Archives & Linking** (`obsidian-ar`, `obsidian-ld`): GNU/BSD/COFF static archives (`.a`/`.lib`), multi-object merging, dead-symbol GC, stripping, static/dynamic/PIE executable and shared library linking.
+  - **Debug & Unwind** (`obsidian-dwarf`): DWARF `.debug_line`, `.eh_frame` CFI, and Windows SEH unwind records.
+  - **In-Memory JIT** (`obsidian-jit`, behind the optional `jit` Cargo feature): `W^X` executable page allocation (`MAP_JIT` on macOS, `mmap`/`mprotect` on Unix, `VirtualAlloc`/`VirtualProtect` on Windows) with host-symbol trampolines.
 
----
+## Supported Targets
 
-## Completed Workspace Crates
+| Target Triple / Flag | Architecture | OS | ABI | Object Format |
+| :--- | :--- | :--- | :--- | :--- |
+| `x86_64-linux` | `x86_64` | Linux | SysV | ELF64 |
+| `x86_64-macos` | `x86_64` | macOS | SysV | Mach-O 64 |
+| `x86_64-windows` | `x86_64` | Windows | Win64 | PE/COFF |
+| `aarch64-linux` | `aarch64` | Linux | AAPCS64 | ELF64 |
+| `aarch64-macos` | `aarch64` | macOS | Darwin AAPCS64 | Mach-O 64 |
+| `aarch64-windows` | `aarch64` | Windows | AAPCS64 | PE/COFF |
+| `systemz-linux` (`s390x-linux`) | `systemz` | Linux | s390x SysV | ELF64 (BE) |
+| `m68k-bare` | `m68k` | Bare-metal | M68k | ELF32 (BE) |
 
-| Layer | Crate | Path | Description |
-| :--- | :--- | :--- | :--- |
-| **Umbrella** | **`obsidian`** | `.` | Top-level crate re-exporting `ir`, `abi`, `regalloc`, `codegen_*`, `obj`, `elf`, `macho`, `coff`, `ld`, and `isa::*`. |
-| **Layer 0 (`isa`)** | **`obsidian-isa-x86`** | [`crates/isa/obsidian-isa-x86`](crates/isa/obsidian-isa-x86) | 1:1 `x86` / `x86_64` silicon specification (`REX`, `ModR/M`, `SIB`, `EFLAGS`, `uarch` 32B $\mu\text{op}$-window & macro-fusion rules, `encode`). |
-| **Layer 0 (`isa`)** | **`obsidian-isa-aarch64`** | [`crates/isa/obsidian-isa-aarch64`](crates/isa/obsidian-isa-aarch64) | 1:1 64-bit ARM (`A64`) silicon specification (`X0..X30`, `SP`/`XZR`, 13-bit `LogicalImm` `N:immr:imms`, `LDP`/`STP` hazard oracle, `encode`). |
-| **Layer 0 (`isa`)** | **`obsidian-isa-systemz`** | [`crates/isa/obsidian-isa-systemz`](crates/isa/obsidian-isa-systemz) | 1:1 IBM z/Architecture (`s390x`) Big-Endian CISC specification (`R0` base-register hazard, 20-bit `Disp20`, `EvenOddPair`, `encode`). |
-| **Layer 0 (`isa`)** | **`obsidian-isa-m68k`** | [`crates/isa/obsidian-isa-m68k`](crates/isa/obsidian-isa-m68k) | 1:1 Motorola `680x0` split `D0..D7` / `A0..A7` Big-Endian CISC specification (`MOVEA`/`ADDA` `CCR` preservation, `MOVEM` bitmask reversal, `encode`). |
-| **Layer 1 (`ir`)** | **`obsidian-ir`** | [`crates/obsidian-ir`](crates/obsidian-ir) | `.obs` SSA Bedrock IR (`ir::Module`, `ir::Target` for all 25 targets, `ir::Function`, `ir::Block`, `ir::Value`, 16-byte `InstNode`, `.obs` formatter). |
-| **Layer 2 (`abi`)** | **`obsidian-abi`** | [`crates/obsidian-abi`](crates/obsidian-abi) | Calling conventions & stack frame layout (`SysV64`, `Win64`, `AAPCS64`, `Darwin ARM64`, `SystemZ s390x`, `M68k` split `A0..A1`/`D0..D1`). |
-| **Layer 2 (`regalloc`)** | **`obsidian-regalloc`** | [`crates/obsidian-regalloc`](crates/obsidian-regalloc) | Hardware-aware linear-scan register allocator (return coalescing, 2-op destructive ties, 4-reg false-dep rotation ring, call-spanning promotion). |
-| **Layer 2 (`codegen`)** | **`obsidian-codegen-x86`** | [`crates/codegen/obsidian-codegen-x86`](crates/codegen/obsidian-codegen-x86) | `x86_64` code generator ($O(1)$ SIB fusion, 3-op `LEA`, 2-byte `xor` zero idiom, `CMP+Jcc`, `CMOVcc`). |
-| **Layer 2 (`codegen`)** | **`obsidian-codegen-aarch64`** | [`crates/codegen/obsidian-codegen-aarch64`](crates/codegen/obsidian-codegen-aarch64) | `AArch64` code generator (inline barrel-shift fusion, 128-bit `LDP`/`STP` pairing, `LogicalImm`, flagless `CBZ`/`CBNZ`, `CSEL`). |
-| **Layer 3 (`obj`)** | **`obsidian-obj`** | [`crates/obj/obsidian-obj`](crates/obj/obsidian-obj) | Format-agnostic `Artifact`, `SectionId`, `SymbolRecord`, `Reloc`, and `RelocKind` (with `apply_in_place`). |
-| **Layer 3 (`obj`)** | **`obsidian-elf`** | [`crates/obj/obsidian-elf`](crates/obj/obsidian-elf) | From-scratch Little & Big-Endian ELF64 relocatable `.o` (`ET_REL`) and standalone executable (`ET_EXEC`) writer. |
-| **Layer 3 (`obj`)** | **`obsidian-macho`** | [`crates/obj/obsidian-macho`](crates/obj/obsidian-macho) | From-scratch Apple Mach-O 64 relocatable `.o` (`MH_OBJECT` with `LC_DYSYMTAB` partitioning) and Universal Fat Binary (`FAT_MAGIC`) writer. |
-| **Layer 3 (`obj`)** | **`obsidian-coff`** | [`crates/obj/obsidian-coff`](crates/obj/obsidian-coff) | From-scratch Windows/UEFI COFF `.obj` and standalone 64-bit PE32+ `.exe` writer. |
-| **Layer 3 (`obj`)** | **`obsidian-ld`** | [`crates/obj/obsidian-ld`](crates/obj/obsidian-ld) | Built-in in-memory linker (`merge_artifacts`, `link_executable`, `emit_relocatable_object`). |
+## Workspace Layout
 
----
+The workspace contains 23 crates (the top-level `obsidian` facade crate plus 22 subcrates under `crates/`). Subcrate directories use short paths while keeping `obsidian-*` Cargo package names to avoid dependency-graph collisions:
 
-## Quick Start: From `.obs` IR to Native Machine Code & Object Files
+| Layer | Directory | Packages |
+| :--- | :--- | :--- |
+| **Facade** | `.` (`src/`) | `obsidian` — unified re-exports and high-level compile/emit/archive APIs |
+| **Core Mid-End** | `crates/{ir,opt,abi,regalloc}` | `obsidian-ir`, `obsidian-opt`, `obsidian-abi`, `obsidian-regalloc` |
+| **Hardware ISAs** | `crates/isa/{x86,aarch64,systemz,m68k}` | `obsidian-isa-x86`, `obsidian-isa-aarch64`, `obsidian-isa-systemz`, `obsidian-isa-m68k` |
+| **Code Generators** | `crates/codegen/{x86,aarch64,systemz,m68k}` | `obsidian-codegen-x86`, `obsidian-codegen-aarch64`, `obsidian-codegen-systemz`, `obsidian-codegen-m68k` |
+| **Object, Linker & JIT** | `crates/obj/{obj,elf,macho,coff,wasm-bin,ar,dwarf,ld,jit}` | `obsidian-obj`, `obsidian-elf`, `obsidian-macho`, `obsidian-coff`, `obsidian-wasm-bin`, `obsidian-ar`, `obsidian-dwarf`, `obsidian-ld`, `obsidian-jit` |
+| **CLI Tool** | `crates/cli` | `obsidian-cli` (`obsidian` binary) |
+
+## Quick Start (Library API)
+
+Build an IR module in Rust, verify it, optimize at `-O2`, and emit a native object file:
 
 ```rust
-use obsidian::{codegen_aarch64, codegen_x86, elf, ir, macho};
+use obsidian::ir::{self, Function, Module, Target, Type};
+use obsidian::opt::OptLevel;
 
-// 1. Build `.obs` SSA Bedrock IR for `@max_pair_at(%base: ptr, %idx: i64) -> i64`:
-let mut f = ir::Function::export(
-    "max_pair_at",
-    &[ir::Type::Ptr, ir::Type::I64],
-    &[ir::Type::I64],
-);
-let [v_base, v_idx] = f.params();
+let mut module = Module::new("demo", Target::aarch64_macos());
 
-let v_scaled = f.i64_shl_imm(v_idx, 3);
-let v_elem   = f.ptr_add(v_base, v_scaled);
-let v_a      = f.i64_load(v_elem, 16);
-let v_b      = f.i64_load(v_elem, 24);
-let v_gt     = f.i64_cmp(ir::IntCC::Sgt, v_a, v_b);
-let v_best   = f.i64_select(v_gt, v_a, v_b);
-f.ret(&[v_best]);
+let mut func = Function::export("add_one", &[Type::I64], &[Type::I64]);
+let [x] = func.params();
+let one = func.i64_const(1);
+let sum = func.add(Type::I64, x, one);
+func.ret(&[sum]);
 
-// 2. Compile to x86-64 machine code (fuses `shl` + `ptr.add` into SIB `[rdi + rsi*8 + 16]`):
-let mut mod_x86 = ir::Module::new("math", ir::Target::x86_64_linux());
-mod_x86.add_function(f.clone());
-let art_x86 = codegen_x86::compile_module(&mod_x86);
-let elf_o = elf::emit_relocatable_elf(&art_x86);
-assert_eq!(&elf_o[0..4], &[0x7F, b'E', b'L', b'F']);
+module.add_function(func);
+ir::verify_module(&module).expect("valid Obsidian IR");
 
-// 3. Compile the exact same IR to Apple Silicon AArch64 (fuses `add lsl #3` + 128-bit `ldp` + `csel`):
-let mut mod_arm = ir::Module::new("math", ir::Target::aarch64_macos());
-mod_arm.add_function(f);
-let art_arm = codegen_aarch64::compile_module(&mod_arm);
-assert_eq!(art_arm.text.len(), 20); // 5 A64 instructions = 20 bytes!
-let macho_o = macho::emit_relocatable_macho(&art_arm);
-assert_eq!(u32::from_le_bytes(macho_o[0..4].try_into().unwrap()), macho::defs::MH_MAGIC_64);
+let obj_bytes = obsidian::compile_module_to_object_opt(&mut module, OptLevel::Default);
+assert!(obj_bytes.starts_with(&[0xCF, 0xFA, 0xED, 0xFE])); // 64-bit Mach-O magic
 ```
 
----
+To emit human-readable assembly instead of object bytes:
 
-## Running the Test Suite
+```rust
+use obsidian::ir::{Function, Module, Target, Type};
+
+let mut module = Module::new("demo", Target::x86_64_linux());
+let mut func = Function::export("id", &[Type::I64], &[Type::I64]);
+let [x] = func.params();
+func.ret(&[x]);
+module.add_function(func);
+
+let asm = obsidian::compile_module_to_asm(&module);
+assert!(asm.contains("ret"));
+```
+
+## CLI Usage (`obsidian-cli`)
 
 ```bash
-cargo test
+# Verify an .obs IR file
+cargo run -p obsidian-cli -- verify program.obs --strict
+
+# Optimize IR and print / write the result
+cargo run -p obsidian-cli -- opt program.obs -O2 -o program.opt.obs
+
+# Compile IR to a native relocatable object file (.o / .obj)
+cargo run -p obsidian-cli -- compile program.obs --target=aarch64-macos -O2 -o program.o
+
+# Compile and link one or more .obs files into a native executable or shared library
+cargo run -p obsidian-cli -- build program.obs --target=aarch64-macos -O2 --dynamic -o program
+
+# Optimize and execute directly in-memory via the W^X JIT
+cargo run -p obsidian-cli -- run program.obs -O2 --fn=main
 ```
 
-Running `cargo test` executes all unit tests across all 15 workspace crates, all README documentation tests, and the live macOS `arm64` end-to-end execution test suite in [`tests/e2e_macos.rs`](tests/e2e_macos.rs).
+## Building & Testing
+
+```bash
+# Type-check all crates and tests
+cargo check --workspace --tests
+
+# Run all unit, integration, macOS end-to-end, and doc tests
+cargo test --workspace
+
+# Build with the optional JIT feature enabled on the facade crate
+cargo check --features jit
+```
+
+## Documentation
+
+- [docs/ir.md](docs/ir.md) — `.obs` Bedrock SSA IR specification, type system, opcodes, and text/bitcode formats
+- [docs/instruct_table.md](docs/instruct_table.md) — Hardware instruction reference tables across supported ISAs
+
+## License
+
+Dual-licensed under **Apache-2.0 OR MIT**.
