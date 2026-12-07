@@ -274,3 +274,77 @@ fn test_x86_subtarget_feature_dispatch_bmi_fma_pclmul() {
         base_code.len()
     );
 }
+
+#[test]
+fn test_x86_i8_i16_overflow_lowering() {
+    use alloc::vec::Vec;
+    use obsidian_isa_x86::{CondCode, Gpr, encode};
+
+    // Helper: every narrow overflow op must normalize both operands from I8/I16,
+    // perform the exact 64-bit op, re-extend the result from I8/I16, compare
+    // against the 64-bit result, and materialize the overflow flag via `setne` + `movzx`.
+    let ops = [
+        ("add_ovf_s_i8", ir::Type::I8, true, "add"),
+        ("add_ovf_u_i8", ir::Type::I8, false, "add"),
+        ("sub_ovf_s_i8", ir::Type::I8, true, "sub"),
+        ("sub_ovf_u_i8", ir::Type::I8, false, "sub"),
+        ("mul_ovf_s_i8", ir::Type::I8, true, "mul"),
+        ("mul_ovf_u_i8", ir::Type::I8, false, "mul"),
+        ("add_ovf_s_i16", ir::Type::I16, true, "add"),
+        ("add_ovf_u_i16", ir::Type::I16, false, "add"),
+        ("sub_ovf_s_i16", ir::Type::I16, true, "sub"),
+        ("sub_ovf_u_i16", ir::Type::I16, false, "sub"),
+        ("mul_ovf_s_i16", ir::Type::I16, true, "mul"),
+        ("mul_ovf_u_i16", ir::Type::I16, false, "mul"),
+    ];
+
+    let expected_cmp = encode::cmp64_rr(Gpr::R10, Gpr::R11);
+    let expected_setne = encode::setcc8_r(CondCode::NE, Gpr::R11);
+    let expected_zext = encode::movzx32_r8(Gpr::R11, Gpr::R11);
+
+    for (name, ty, signed, kind) in ops {
+        let mut f = ir::Function::export(name, &[ty, ty], &[ty, ir::Type::I1]);
+        let [a, b] = f.params();
+        let (res, ovf) = match (kind, signed) {
+            ("add", true) => f.add_ovf_s(ty, a, b),
+            ("add", false) => f.add_ovf_u(ty, a, b),
+            ("sub", true) => f.sub_ovf_s(ty, a, b),
+            ("sub", false) => f.sub_ovf_u(ty, a, b),
+            ("mul", true) => f.mul_ovf_s(ty, a, b),
+            ("mul", false) => f.mul_ovf_u(ty, a, b),
+            _ => unreachable!(),
+        };
+        f.ret(&[res, ovf]);
+
+        let compiled = compile_function(ir::Target::x86_64_linux(), &f);
+        assert_eq!(*compiled.code.last().unwrap(), 0xC3, "{name}: must end with ret");
+
+        // Verify the narrow extension of the 64-bit result into R11, followed by
+        // `cmp r10, r11; setne r11b; movzx r11d, r11b`:
+        let expected_reext = match (ty, signed) {
+            (ir::Type::I8, true) => encode::movsx64_r8(Gpr::R11, Gpr::R10),
+            (ir::Type::I8, false) => encode::movzx32_r8(Gpr::R11, Gpr::R10),
+            (ir::Type::I16, true) => encode::movsx64_r16(Gpr::R11, Gpr::R10),
+            (ir::Type::I16, false) => encode::movzx32_r16(Gpr::R11, Gpr::R10),
+            _ => unreachable!(),
+        };
+        let expected_op = match kind {
+            "add" => encode::add64_rr(Gpr::R10, Gpr::R11),
+            "sub" => encode::sub64_rr(Gpr::R10, Gpr::R11),
+            "mul" => encode::imul64_rr(Gpr::R10, Gpr::R11),
+            _ => unreachable!(),
+        };
+        let mut seq = Vec::new();
+        seq.extend_from_slice(expected_op.as_slice());
+        seq.extend_from_slice(expected_reext.as_slice());
+        seq.extend_from_slice(expected_cmp.as_slice());
+        seq.extend_from_slice(expected_setne.as_slice());
+        seq.extend_from_slice(expected_zext.as_slice());
+        assert!(
+            compiled.code.windows(seq.len()).any(|w| w == seq.as_slice()),
+            "{name}: expected narrow overflow check sequence {:02X?} in {:02X?}",
+            seq,
+            compiled.code
+        );
+    }
+}

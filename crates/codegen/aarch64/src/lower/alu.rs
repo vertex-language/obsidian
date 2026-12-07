@@ -381,6 +381,48 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
         ir::Opcode::AddOvfS
         | ir::Opcode::AddOvfU
         | ir::Opcode::SubOvfS
+        | ir::Opcode::SubOvfU
+        | ir::Opcode::MulOvfS
+        | ir::Opcode::MulOvfU
+            if matches!(node.ty, ir::Type::I8 | ir::Type::I16) =>
+        {
+            // Narrow widths: on the operands extended to 64 bits the
+            // operation is exact, and it overflowed if the result differs
+            // from its own extension from the narrow width.
+            let is_signed = matches!(node.op, ir::Opcode::AddOvfS | ir::Opcode::SubOvfS | ir::Opcode::MulOvfS);
+            let lhs_raw = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::X16);
+            let lhs = normalize_subword_aarch64(code, Gpr::X16, lhs_raw, node.ty, is_signed);
+            let rhs_raw = load_val_gpr(code, func, ra, ir::Value(node.args[1]), Gpr::X17);
+            let rhs = normalize_subword_aarch64(code, Gpr::X17, rhs_raw, node.ty, is_signed);
+            let x16 = GprOrXzr::Gpr(Gpr::X16);
+            let x17 = GprOrXzr::Gpr(Gpr::X17);
+            let (l, r) = (GprOrXzr::Gpr(lhs), GprOrXzr::Gpr(rhs));
+            match node.op {
+                ir::Opcode::AddOvfS | ir::Opcode::AddOvfU => emit(code, encode::adds64_shifted(x16, l, r, Shift::NONE)),
+                ir::Opcode::SubOvfS | ir::Opcode::SubOvfU => emit(code, encode::subs64_shifted(x16, l, r, Shift::NONE)),
+                _ => emit(code, encode::mul64(x16, l, r)),
+            }
+            normalize_subword_aarch64(code, Gpr::X17, Gpr::X16, node.ty, is_signed);
+            emit(code, encode::cmp64_shifted(x16, x17, Shift::NONE));
+            emit(code, encode::cset64(x17, CondCode::NE));
+
+            let dst0 = dst_gpr(ra, inst_val, Gpr::X16);
+            if dst0 != Gpr::X16 {
+                emit(code, encode::mov64_rr(dst0, Gpr::X16));
+            }
+            commit_dst_gpr(code, ra, inst_val, dst0);
+
+            let res2_val = ir::Value(inst_val.0 + 1);
+            let dst1 = dst_gpr(ra, res2_val, Gpr::X17);
+            if dst1 != Gpr::X17 {
+                emit(code, encode::mov64_rr(dst1, Gpr::X17));
+            }
+            commit_dst_gpr(code, ra, res2_val, dst1);
+        }
+
+        ir::Opcode::AddOvfS
+        | ir::Opcode::AddOvfU
+        | ir::Opcode::SubOvfS
         | ir::Opcode::SubOvfU => {
             let lhs = GprOrXzr::Gpr(load_val_gpr(
                 code,
