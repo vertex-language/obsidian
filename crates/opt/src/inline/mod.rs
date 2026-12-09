@@ -437,6 +437,11 @@ fn remap_node_operands(node: &mut InstNode, map: &[Value]) {
         | Opcode::Trap
         | Opcode::SpinHint
         | Opcode::MemFence => {}
+        Opcode::Gpu | Opcode::FMath => {
+            for i in 0..node.gpu_operand_count() {
+                node.args[i] = r(node.args[i]);
+            }
+        }
         Opcode::Load | Opcode::LoadExt | Opcode::AtomicLoad => {
             node.args[0] = r(node.args[0]);
         }

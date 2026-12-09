@@ -39,6 +39,7 @@ pub fn has_side_effects(op: Opcode) -> bool {
             | Opcode::VaEnd
             | Opcode::VaArg
             | Opcode::InlineAsm
+            | Opcode::Gpu
             | Opcode::DivS
             | Opcode::DivU
             | Opcode::RemS
@@ -65,6 +66,11 @@ pub fn visit_operands(func: &Function, node: &InstNode, mut f: impl FnMut(Value)
         | Opcode::Trap
         | Opcode::SpinHint
         | Opcode::MemFence => {}
+        Opcode::Gpu | Opcode::FMath => {
+            for i in 0..node.gpu_operand_count() {
+                f(Value(node.args[i]));
+            }
+        }
         Opcode::Load | Opcode::LoadExt | Opcode::AtomicLoad | Opcode::ResumeUnwind => {
             f(Value(node.args[0]));
         }
@@ -239,6 +245,15 @@ pub fn apply_value_substitutions(func: &mut Function, subst: &[Option<Value>]) -
                 | Opcode::Trap
                 | Opcode::SpinHint
                 | Opcode::MemFence => {}
+                Opcode::Gpu | Opcode::FMath => {
+                    for i in 0..node.gpu_operand_count() {
+                        let nv = resolve(Value(node.args[i]));
+                        if nv.0 != node.args[i] {
+                            node.args[i] = nv.0;
+                            node_changed = true;
+                        }
+                    }
+                }
                 Opcode::Load | Opcode::LoadExt | Opcode::AtomicLoad | Opcode::ResumeUnwind => {
                     let nv = resolve(Value(node.args[0]));
                     if nv.0 != node.args[0] {

@@ -1,6 +1,6 @@
 //! Target architecture, OS, ABI, endianness, object format, and subtarget features (`ir::Target`).
 
-/// All 25 hardware target families in the Obsidian compiler suite.
+/// All hardware target families in the Obsidian compiler suite.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub enum Arch {
@@ -33,6 +33,8 @@ pub enum Arch {
     Msp430,
     XCore,
     Xtensa,
+    /// Apple GPUs: AIR, the LLVM-bitcode dialect Metal's driver compiles (`air64`).
+    Air64,
 }
 
 impl Arch {
@@ -68,7 +70,14 @@ impl Arch {
             Self::Msp430      => "msp430",
             Self::XCore       => "xcore",
             Self::Xtensa      => "xtensa",
+            Self::Air64       => "air64",
         }
+    }
+
+    /// Returns `true` for GPU targets, whose modules hold kernels and `gpu.*` operations.
+    #[inline]
+    pub const fn is_gpu(self) -> bool {
+        matches!(self, Self::Air64 | Self::AmdGpu | Self::NvPtx64 | Self::SpirV | Self::DirectX)
     }
 
     /// Returns the hardware pointer width in bits (`16`, `32`, or `64`).
@@ -132,6 +141,8 @@ pub enum Os {
     Ios     = 5,
     Android = 6,
     Wasi    = 7,
+    /// NVIDIA's CUDA driver (`nvptx64`).
+    Cuda    = 8,
 }
 
 impl Os {
@@ -145,6 +156,7 @@ impl Os {
             Self::Ios     => "ios",
             Self::Android => "android",
             Self::Wasi    => "wasi",
+            Self::Cuda    => "cuda",
         }
     }
 }
@@ -185,6 +197,10 @@ pub enum ObjFormat {
     Coff  = 2,
     Wasm  = 3,
     Raw   = 4,
+    /// Apple `.metallib` library (one AIR bitcode module per kernel).
+    MetalLib = 5,
+    /// NVIDIA PTX assembly text (`.ptx`), which the CUDA driver compiles at load.
+    Ptx = 6,
 }
 
 impl ObjFormat {
@@ -195,6 +211,8 @@ impl ObjFormat {
             Self::Coff  => "coff",
             Self::Wasm  => "wasm",
             Self::Raw   => "raw",
+            Self::MetalLib => "metallib",
+            Self::Ptx => "ptx",
         }
     }
 }
@@ -232,6 +250,13 @@ pub struct Target {
     pub features: u64,
     /// Thread-local storage lowering model (`Native` or `Emulated`).
     pub tls_model: TlsModel,
+    /// Minimum deployment OS version `(major, minor)`, or `(0, 0)` when unset.
+    ///
+    /// For `air64` it picks the AIR version, the triple and the `.metallib` file version. For
+    /// `nvptx64` it is the highest PTX ISA version the output may use (`ptx=8.0` is `(8, 0)`).
+    pub os_version: (u8, u8),
+    /// The GPU model, or 0: for `nvptx64` the SM number (`75` for `sm_75`).
+    pub gpu: u16,
 }
 
 impl Target {
@@ -250,6 +275,8 @@ impl Target {
             obj_format,
             features: 0,
             tls_model,
+            os_version: (0, 0),
+            gpu: 0,
         }
     }
 
@@ -323,6 +350,33 @@ impl Target {
     #[inline]
     pub const fn wasm32_wasi() -> Self {
         Self::new(Arch::Wasm32, Os::Wasi, Abi::None, ObjFormat::Wasm)
+    }
+
+    /// `target arch=air64, os=macos, os_version=MAJOR.MINOR` (Apple GPU, `.metallib`).
+    #[inline]
+    pub const fn air64_macos(major: u8, minor: u8) -> Self {
+        Self::new(Arch::Air64, Os::MacOs, Abi::None, ObjFormat::MetalLib).with_os_version(major, minor)
+    }
+
+    /// `target arch=nvptx64, os=cuda, gpu=sm_SM[, ptx=MAJOR.MINOR]` (NVIDIA GPU, `.ptx`). A
+    /// `ptx` of `(0, 0)` sets no ceiling on the PTX ISA version.
+    #[inline]
+    pub const fn nvptx64_cuda(sm: u16, ptx: (u8, u8)) -> Self {
+        Self::new(Arch::NvPtx64, Os::Cuda, Abi::None, ObjFormat::Ptx).with_gpu(sm).with_os_version(ptx.0, ptx.1)
+    }
+
+    /// Returns a copy of `self` with the GPU model set (`75` for `sm_75`).
+    #[inline]
+    pub const fn with_gpu(mut self, gpu: u16) -> Self {
+        self.gpu = gpu;
+        self
+    }
+
+    /// Returns a copy of `self` with the minimum deployment OS version set.
+    #[inline]
+    pub const fn with_os_version(mut self, major: u8, minor: u8) -> Self {
+        self.os_version = (major, minor);
+        self
     }
 
     /// Returns a copy of `self` with the given hardware feature bitmask enabled.

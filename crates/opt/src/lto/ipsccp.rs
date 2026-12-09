@@ -58,6 +58,7 @@ fn is_pure_function(func: &Function) -> bool {
                     | Opcode::AtomicRmw
                     | Opcode::AtomicCas
                     | Opcode::MemFence
+                    | Opcode::Gpu
                     | Opcode::Call
                     | Opcode::CallIndirect
                     | Opcode::CallUnwind

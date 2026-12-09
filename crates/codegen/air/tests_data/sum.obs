@@ -1,0 +1,48 @@
+fn @index() -> i32 {
+entry:
+    %y = gpu.thread_id.y
+    %w = gpu.grid_groups.x
+    %r = i32.mul %y, %w
+    %x = gpu.thread_id.x
+    %i = i32.add %r, %x
+    ret %i
+}
+
+fn @scale(%p: ptr, %k: f32) {
+entry:
+    %v = f32.load %p
+    %s = f32.mul %v, %k
+    f32.store %p, %s
+    ret
+}
+
+export kernel fn @sum(%out: ptr(device, f32), %n: i32) {
+entry:
+    %slot = stack.slot 4, 4
+    %zero = f32.const 0.0
+    f32.store %slot, %zero
+    %i0 = i32.const 0
+    br loop(%i0)
+loop(%i: i32):
+    %more = i32.cmp.slt %i, %n
+    br_if %more, step, exit
+step:
+    %acc = f32.load %slot
+    %fi = f32.from_int.s %i
+    %a2 = f32.add %acc, %fi
+    f32.store %slot, %a2
+    %one = i32.const 1
+    %next = i32.add %i, %one
+    br loop(%next)
+exit:
+    %half = f32.const 0.5
+    call @scale(%slot, %half)
+    %idx = call @index()
+    %four = i32.const 4
+    %off = i32.mul %idx, %four
+    %off64 = i64.ext.u %off
+    %p = ptr.add %out, %off64
+    %r = f32.load %slot
+    f32.store %p, %r
+    ret
+}

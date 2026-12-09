@@ -106,6 +106,7 @@ impl Writer {
         self.write_u8(attrs.visibility as u8);
         self.write_u8(u8::from(attrs.used));
         self.write_opt_str(attrs.section.as_deref());
+        self.write_u8(attrs.space as u8);
     }
 
     fn write_param_attrs(&mut self, attrs: &[ParamAttr]) {
@@ -174,6 +175,9 @@ pub fn encode_bitcode(module: &Module) -> Vec<u8> {
     w.write_u8(module.target.obj_format as u8);
     w.write_uvarint(module.target.features);
     w.write_u8(module.target.tls_model as u8);
+    w.write_u8(module.target.os_version.0);
+    w.write_u8(module.target.os_version.1);
+    w.write_uvarint(u64::from(module.target.gpu));
 
     // 2. Source files & module-level global_asm:
     w.write_uvarint(module.source_files.len() as u64);
@@ -286,6 +290,19 @@ fn encode_function(w: &mut Writer, func: &Function) {
     w.write_opt_str(func.attrs.section.as_deref());
     w.write_param_attrs(&func.attrs.param_attrs);
     w.write_u8(func.attrs.ret_ext as u8);
+    match &func.attrs.kernel {
+        None => w.write_u8(0),
+        Some(k) => {
+            w.write_u8(1);
+            w.write_uvarint(k.max_threads as u64);
+            w.write_uvarint(k.params.len() as u64);
+            for p in &k.params {
+                w.write_u8(p.space as u8);
+                w.write_u8(p.elem as u8);
+                w.write_u8(p.access as u8);
+            }
+        }
+    }
 
     w.write_types(&func.param_types);
     w.write_types(&func.return_types);

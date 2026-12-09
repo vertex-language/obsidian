@@ -1,0 +1,52 @@
+export kernel fn @math(%xs: ptr(device, f32, read), %out: ptr(device, f32), %n: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %ok = i32.cmp.ult %i, %n
+    br_if %ok, body, done
+body:
+    %four = i32.const 4
+    %off = i32.mul %i, %four
+    %off64 = i64.ext.u %off
+    %px = ptr.add %xs, %off64
+    %x = f32.load %px
+    %c64 = i32.const 64
+    %row = i32.mul %i, %c64
+    %row64 = i64.ext.u %row
+    %o = ptr.add %out, %row64
+    %y = f32.const 2.5
+    %r0 = f32.exp %x
+    f32.store %o, %r0
+    %r1 = f32.exp2 %x
+    f32.store %o, %r1, offset=4
+    %r2 = f32.log %x
+    f32.store %o, %r2, offset=8
+    %r3 = f32.log2 %x
+    f32.store %o, %r3, offset=12
+    %r4 = f32.sin %x
+    f32.store %o, %r4, offset=16
+    %r5 = f32.cos %x
+    f32.store %o, %r5, offset=20
+    %r6 = f32.tan %x
+    f32.store %o, %r6, offset=24
+    %r7 = f32.pow %x, %y
+    f32.store %o, %r7, offset=28
+    %r8 = f32.rsqrt %x
+    f32.store %o, %r8, offset=32
+    %f0 = f32.exp.fast %x
+    f32.store %o, %f0, offset=36
+    %f1 = f32.log.fast %x
+    f32.store %o, %f1, offset=40
+    %f2 = f32.sin.fast %x
+    f32.store %o, %f2, offset=44
+    %f3 = f32.cos.fast %x
+    f32.store %o, %f3, offset=48
+    %f4 = f32.pow.fast %x, %y
+    f32.store %o, %f4, offset=52
+    %f5 = f32.rsqrt.fast %x
+    f32.store %o, %f5, offset=56
+    %f6 = f32.exp2.fast %x
+    f32.store %o, %f6, offset=60
+    br done
+done:
+    ret
+}

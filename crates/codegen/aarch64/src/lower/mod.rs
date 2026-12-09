@@ -499,6 +499,10 @@ fn compile_function_with_info(
                 | ir::Opcode::CallUnwind
                 | ir::Opcode::ResumeUnwind => ctl::lower_ctl(ctx, inst_val, node),
                 ir::Opcode::InlineAsm => asm::lower_inline_asm(ctx, inst_val, node),
+                ir::Opcode::Gpu | ir::Opcode::FMath => panic!(
+                    "`{}` is a GPU operation; verify_module rejects it on CPU targets",
+                    node.op.op_name()
+                ),
             }
 
             i += 1;

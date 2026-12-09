@@ -12,7 +12,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::meta::{InlineAttr, OptAttr};
+use crate::meta::{Access, InlineAttr, KernelAttrs, KernelParam, MemSpace, OptAttr};
 use crate::module::Module;
 use crate::node::Sym;
 use crate::target::{Abi, Arch, ObjFormat, Os, Target, TlsModel};
@@ -96,6 +96,15 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
         } else if let Some(rest) = line.strip_prefix("const ") {
             let (name, bytes, align) = parse_const_decl(ln, rest)?;
             let sym = module.add_const(&name, &bytes, align);
+            sym_map.insert(name, sym);
+            idx += 1;
+        } else if let Some(rest) = line.strip_prefix("global ").filter(|r| r.contains("space(")) {
+            let (name, size, align, space) = parse_space_global_decl(ln, rest)?;
+            let sym = if space == MemSpace::Group {
+                module.add_group_buffer(&name, size, align)
+            } else {
+                return Err(ParseError::new(ln, format!("globals in space({}) are not supported", space.as_str())));
+            };
             sym_map.insert(name, sym);
             idx += 1;
         } else if let Some(rest) = line.strip_prefix("global ") {
@@ -213,6 +222,10 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
             "aarch64-windows" | "aarch64-pc-windows-msvc" => Ok(Target::aarch64_windows()),
             "aarch64-android" | "aarch64-linux-android" => Ok(Target::aarch64_android()),
             "x86_64-android" | "x86_64-linux-android" => Ok(Target::x86_64_android()),
+            t if t.starts_with("nvptx64") => parse_nvptx_triple(t)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
+            t if t.starts_with("air64") => parse_air_triple(t)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
             _ => Err(ParseError::new(
                 ln,
                 format!("unknown target triple `{trimmed}`"),
@@ -225,6 +238,8 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
     let mut abi = Abi::SysV64;
     let mut feat_spec: Option<String> = None;
     let mut tls_model_override: Option<TlsModel> = None;
+    let mut os_version = (0u8, 0u8);
+    let mut gpu = 0u16;
     for part in split_target_kvs(rest) {
         let kv = part.trim();
         if let Some((k, v)) = kv.split_once('=') {
@@ -240,6 +255,8 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
                         "riscv64" => Arch::Riscv64,
                         "wasm32" => Arch::Wasm32,
                         "wasm64" => Arch::Wasm64,
+                        "air64" => Arch::Air64,
+                        "nvptx64" => Arch::NvPtx64,
                         _ => return Err(ParseError::new(ln, format!("unknown arch `{v}`"))),
                     };
                 }
@@ -252,6 +269,7 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
                         "ios" => Os::Ios,
                         "android" => Os::Android,
                         "wasi" => Os::Wasi,
+                        "cuda" => Os::Cuda,
                         "none" | "bare" => Os::None,
                         _ => return Err(ParseError::new(ln, format!("unknown os `{v}`"))),
                     };
@@ -271,6 +289,13 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
                 "features" => {
                     feat_spec = Some(v.to_string());
                 }
+                "gpu" => {
+                    gpu = parse_sm(v).ok_or_else(|| ParseError::new(ln, format!("invalid gpu `{v}` (expected sm_NN)")))?;
+                }
+                "os_version" | "ptx" => {
+                    os_version = parse_os_version(v)
+                        .ok_or_else(|| ParseError::new(ln, format!("invalid os_version `{v}`")))?;
+                }
                 "tls" => {
                     tls_model_override = Some(match v {
                         "native" => TlsModel::Native,
@@ -283,12 +308,18 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
         }
     }
     let obj_format = match os {
+        _ if arch == Arch::Air64 => ObjFormat::MetalLib,
+        _ if arch == Arch::NvPtx64 => ObjFormat::Ptx,
         Os::MacOs | Os::Ios => ObjFormat::MachO,
         Os::Windows => ObjFormat::Coff,
         Os::Wasi => ObjFormat::Wasm,
         _ => ObjFormat::Elf,
     };
-    let mut target = Target::new(arch, os, abi, obj_format);
+    let mut target =
+        Target::new(arch, os, abi, obj_format).with_os_version(os_version.0, os_version.1).with_gpu(gpu);
+    if arch == Arch::NvPtx64 && gpu == 0 {
+        target = target.with_gpu(DEFAULT_SM);
+    }
     if let Some(tm) = tls_model_override {
         target = target.with_tls_model(tm);
     }
@@ -298,6 +329,60 @@ fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
         }
     }
     Ok(target)
+}
+
+/// `MAJOR[.MINOR[.PATCH]]` -> `(major, minor)`.
+fn parse_os_version(s: &str) -> Option<(u8, u8)> {
+    let mut it = s.split('.');
+    let major = it.next()?.parse::<u8>().ok()?;
+    let minor = match it.next() {
+        Some(m) => m.parse::<u8>().ok()?,
+        None => 0,
+    };
+    Some((major, minor))
+}
+
+/// The SM `nvptx64` targets get when none is named.
+pub const DEFAULT_SM: u16 = 75;
+
+/// `sm_75`, `sm75` or `75` -> 75.
+fn parse_sm(s: &str) -> Option<u16> {
+    let n = s.strip_prefix("sm_").or_else(|| s.strip_prefix("sm")).unwrap_or(s);
+    let n = n.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    n.parse::<u16>().ok().filter(|&v| v >= 10)
+}
+
+/// Parses an NVIDIA target: `nvptx64`, `nvptx64-nvidia-cuda`, `nvptx64-sm80`,
+/// `nvptx64-sm_80`, `nvptx64-sm80-ptx8.0`.
+pub fn parse_nvptx_triple(t: &str) -> Option<Target> {
+    let rest = t.strip_prefix("nvptx64")?;
+    let rest = rest.strip_prefix("-nvidia-cuda").unwrap_or(rest);
+    let mut sm = DEFAULT_SM;
+    let mut ptx = (0u8, 0u8);
+    for part in rest.split('-').filter(|p| !p.is_empty()) {
+        if let Some(v) = part.strip_prefix("ptx") {
+            ptx = parse_os_version(v)?;
+        } else if part.starts_with("sm") {
+            sm = parse_sm(part)?;
+        } else {
+            return None;
+        }
+    }
+    Some(Target::nvptx64_cuda(sm, ptx))
+}
+
+/// `air64-macos13`, `air64-macos14.2`, `air64-apple-macosx13.0.0`, or `air64_v25-apple-macosx13.0.0`.
+pub fn parse_air_triple(t: &str) -> Option<Target> {
+    let rest = t.strip_prefix("air64")?;
+    let rest = match rest.strip_prefix("_v") {
+        Some(r) => &r[r.find('-')?..],
+        None => rest,
+    };
+    let rest = rest.strip_prefix('-')?;
+    let rest = rest.strip_prefix("apple-").unwrap_or(rest);
+    let ver = rest.strip_prefix("macosx").or_else(|| rest.strip_prefix("macos"))?;
+    let (major, minor) = parse_os_version(ver)?;
+    Some(Target::air64_macos(major, minor))
 }
 
 fn split_target_kvs(s: &str) -> Vec<&str> {
@@ -408,6 +493,29 @@ fn parse_global_decl(ln: usize, rest: &str) -> Result<(String, i64, u32), ParseE
         0
     };
     Ok((name, init, align))
+}
+
+/// `@name: [N x i8], align=A, space(group)`.
+fn parse_space_global_decl(ln: usize, rest: &str) -> Result<(String, u32, u32, MemSpace), ParseError> {
+    let (name_part, after_colon) = rest
+        .split_once(':')
+        .ok_or_else(|| ParseError::new(ln, "expected `:` in global declaration"))?;
+    let name = name_part
+        .trim()
+        .strip_prefix('@')
+        .ok_or_else(|| ParseError::new(ln, "expected `@name` in global declaration"))?
+        .to_string();
+    let size = after_colon
+        .trim()
+        .strip_prefix('[')
+        .and_then(|r| r.split_once(" x i8]"))
+        .and_then(|(n, _)| n.trim().parse::<u32>().ok())
+        .ok_or_else(|| ParseError::new(ln, "expected `[N x i8]` in space global"))?;
+    let align = extract_align(after_colon).unwrap_or(4);
+    let sp = after_colon.find("space(").map(|i| &after_colon[i + 6..]).unwrap_or("");
+    let sp = sp.split(')').next().unwrap_or("").trim();
+    let space = MemSpace::from_name(sp).ok_or_else(|| ParseError::new(ln, format!("unknown memory space `{sp}`")))?;
+    Ok((name, size, align, space))
 }
 
 fn parse_tls_decl(ln: usize, rest: &str) -> Result<(String, i32, Option<Vec<u8>>, u32), ParseError> {
@@ -526,6 +634,7 @@ struct FnHeader {
     align: u16,
     params: Vec<(String, Type)>,
     returns: Vec<Type>,
+    kernel: Option<KernelAttrs>,
 }
 
 fn parse_fn_header(ln: usize, line: &str) -> Result<FnHeader, ParseError> {
@@ -543,6 +652,8 @@ fn parse_fn_header(ln: usize, line: &str) -> Result<FnHeader, ParseError> {
     let mut noreturn = false;
     let mut no_prologue = false;
     let mut align = 0u16;
+    let mut is_kernel = false;
+    let mut max_threads = 0u32;
 
     for tok in prefix.split_whitespace() {
         match tok {
@@ -566,6 +677,12 @@ fn parse_fn_header(ln: usize, line: &str) -> Result<FnHeader, ParseError> {
             "cold" => cold = true,
             "noreturn" => noreturn = true,
             "no_prologue" => no_prologue = true,
+            "kernel" => is_kernel = true,
+            other if other.starts_with("max_threads(") && other.ends_with(')') => {
+                max_threads = other[12..other.len() - 1]
+                    .parse::<u32>()
+                    .map_err(|_| ParseError::new(ln, format!("invalid `{other}`")))?;
+            }
             other if other.starts_with("align(") && other.ends_with(')') => {
                 align = other[6..other.len() - 1].parse::<u16>().unwrap_or(0);
             }
@@ -577,11 +694,15 @@ fn parse_fn_header(ln: usize, line: &str) -> Result<FnHeader, ParseError> {
     let lp = rest
         .find('(')
         .ok_or_else(|| ParseError::new(ln, "expected `(` in function header"))?;
-    let rp = rest
-        .find(')')
+    let rp = matching_paren(rest, lp)
         .ok_or_else(|| ParseError::new(ln, "expected `)` in function header"))?;
     let name = rest[..lp].trim().to_string();
-    let params = parse_param_list(ln, &rest[lp + 1..rp])?;
+    let (params, kernel) = if is_kernel {
+        let (params, bindings) = parse_kernel_params(ln, &rest[lp + 1..rp])?;
+        (params, Some(KernelAttrs { params: bindings, max_threads }))
+    } else {
+        (parse_param_list(ln, &rest[lp + 1..rp])?, None)
+    };
     let after_rp = rest[rp + 1..].trim();
     let returns = if let Some(ret_s) = after_rp.strip_prefix("->") {
         parse_return_types(ln, ret_s)?
@@ -602,7 +723,65 @@ fn parse_fn_header(ln: usize, line: &str) -> Result<FnHeader, ParseError> {
         align,
         params,
         returns,
+        kernel,
     })
+}
+
+/// Index of the `)` closing the `(` at byte `open`.
+fn matching_paren(s: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Kernel parameters: `%a: ptr(device, f32, read)`, `%t: ptr(group, i32)`, `%n: i32`.
+fn parse_kernel_params(ln: usize, s: &str) -> Result<(Vec<(String, Type)>, Vec<KernelParam>), ParseError> {
+    let mut params = Vec::new();
+    let mut bindings = Vec::new();
+    for p in inst::split_top_level_commas(s.trim()) {
+        if p.is_empty() {
+            continue;
+        }
+        let (vname, ty_s) = p
+            .split_once(':')
+            .ok_or_else(|| ParseError::new(ln, format!("expected `%name: <ty>` in `{p}`")))?;
+        let ty_s = ty_s.trim();
+        if let Some(inner) = ty_s.strip_prefix("ptr(").and_then(|r| r.strip_suffix(')')) {
+            let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+            if parts.len() < 2 || parts.len() > 3 {
+                return Err(ParseError::new(ln, format!("expected `ptr(space, elem[, read])`, got `{ty_s}`")));
+            }
+            let space = MemSpace::from_name(parts[0])
+                .filter(|s| *s != MemSpace::Generic)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown memory space `{}`", parts[0])))?;
+            let elem = parse_type(ln, parts[1])?;
+            let access = match parts.get(2) {
+                None => Access::ReadWrite,
+                Some(&"read") => Access::Read,
+                Some(other) => return Err(ParseError::new(ln, format!("unknown access `{other}`"))),
+            };
+            params.push((vname.trim().to_string(), Type::Ptr));
+            bindings.push(KernelParam::buffer(space, elem, access));
+        } else if ty_s == "ptr" {
+            return Err(ParseError::new(ln, "kernel pointer params name their space: `ptr(device, f32)`"));
+        } else {
+            let ty = parse_type(ln, ty_s)?;
+            params.push((vname.trim().to_string(), ty));
+            bindings.push(KernelParam::scalar(ty));
+        }
+    }
+    Ok((params, bindings))
 }
 
 fn parse_param_list(ln: usize, s: &str) -> Result<Vec<(String, Type)>, ParseError> {

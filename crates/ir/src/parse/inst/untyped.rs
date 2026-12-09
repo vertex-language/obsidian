@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use crate::func::Function;
 use crate::meta::BranchHint;
 use crate::node::{Block, Sym, Value};
-use crate::opcode::{MemOrder, TrapReason};
+use crate::opcode::{GpuOp, MemOrder, TrapReason};
 use crate::types::{CallConv, Type};
 
 use super::super::{ParseError, parse_quoted_string, parse_return_types, parse_type};
@@ -255,6 +255,36 @@ pub(super) fn parse_untyped_inst(
         "cpu.spin_hint" => {
             func.spin_hint();
             return Ok(Some(Vec::new()));
+        }
+        "gpu.barrier" => {
+            let mut mem = 0u32;
+            for tok in rest.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                mem |= match tok {
+                    "device" => GpuOp::MEM_DEVICE,
+                    "group" => GpuOp::MEM_GROUP,
+                    _ => return Err(ParseError::new(ln, format!("unknown gpu.barrier memory `{tok}`"))),
+                };
+            }
+            func.gpu_barrier(mem);
+            return Ok(Some(Vec::new()));
+        }
+        "gpu.is_first" => return Ok(Some(alloc::vec![func.gpu_is_first()])),
+        "gpu.ballot" | "gpu.any" | "gpu.all" => {
+            let op = GpuOp::from_name(&head[4..]).unwrap();
+            let c = resolve_val(ln, rest, val_map)?;
+            return Ok(Some(alloc::vec![func.gpu_vote(op, c)]));
+        }
+        s if s.starts_with("gpu.") => {
+            match GpuOp::from_name(&s[4..]) {
+                Some(op) if op.is_query() => return Ok(Some(alloc::vec![func.gpu_query(op)])),
+                Some(op) => {
+                    return Err(ParseError::new(
+                        ln,
+                        format!("gpu.{} needs a value type: `i32.gpu.{}`", op.as_str(), op.as_str()),
+                    ))
+                }
+                None => return Err(ParseError::new(ln, format!("unknown GPU operation `{s}`"))),
+            }
         }
         "frame.addr" => return Ok(Some(alloc::vec![func.frame_addr()])),
         "frame.return_addr" => return Ok(Some(alloc::vec![func.return_addr()])),

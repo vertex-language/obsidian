@@ -94,6 +94,23 @@ impl InstNode {
         args: [0, 0],
     };
 
+    /// For `Opcode::Gpu` and `Opcode::FMath`: how many of `args` hold `Value` operands
+    /// (the rest hold immediates such as `gpu.barrier` flags). `0` for any other opcode.
+    #[inline]
+    pub const fn gpu_operand_count(self) -> usize {
+        match self.op {
+            Opcode::Gpu => match crate::opcode::GpuOp::from_raw(self.subop) {
+                Some(op) => op.operand_count(),
+                None => 0,
+            },
+            Opcode::FMath => match crate::opcode::MathOp::from_raw(self.subop) {
+                Some(op) => op.arity(),
+                None => 0,
+            },
+            _ => 0,
+        }
+    }
+
     #[inline]
     pub const fn has_inline_imm1(self) -> bool {
         (self.flags & InstFlags::INLINE_IMM1) != 0

@@ -9,7 +9,9 @@ dependencies = [
  "obsidian-abi",
  "obsidian-ar",
  "obsidian-codegen-aarch64",
+ "obsidian-codegen-air",
  "obsidian-codegen-m68k",
+ "obsidian-codegen-nvptx",
  "obsidian-codegen-systemz",
  "obsidian-codegen-x86",
  "obsidian-coff",
@@ -22,7 +24,9 @@ dependencies = [
  "obsidian-isa-x86",
  "obsidian-jit",
  "obsidian-ld",
+ "obsidian-llvm-bc",
  "obsidian-macho",
+ "obsidian-metallib",
  "obsidian-obj",
  "obsidian-opt",
  "obsidian-regalloc",
@@ -67,6 +71,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "obsidian-codegen-air"
+version = "0.1.0"
+dependencies = [
+ "obsidian-gpu",
+ "obsidian-ir",
+ "obsidian-llvm-bc",
+ "obsidian-metallib",
+ "obsidian-opt",
+]
+
+[[package]]
 name = "obsidian-codegen-m68k"
 version = "0.1.0"
 dependencies = [
@@ -76,6 +91,15 @@ dependencies = [
  "obsidian-isa-m68k",
  "obsidian-obj",
  "obsidian-regalloc",
+]
+
+[[package]]
+name = "obsidian-codegen-nvptx"
+version = "0.1.0"
+dependencies = [
+ "obsidian-gpu",
+ "obsidian-ir",
+ "obsidian-opt",
 ]
 
 [[package]]
@@ -130,6 +154,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obsidian-gpu"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+]
+
+[[package]]
 name = "obsidian-ir"
 version = "0.1.0"
 
@@ -174,6 +205,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "obsidian-llvm-bc"
+version = "0.1.0"
+
+[[package]]
 name = "obsidian-macho"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +217,10 @@ dependencies = [
  "obsidian-ir",
  "obsidian-obj",
 ]
+
+[[package]]
+name = "obsidian-metallib"
+version = "0.1.0"
 
 [[package]]
 name = "obsidian-obj"

@@ -111,6 +111,7 @@ pub fn outline_cold_blocks(module: &mut Module) -> usize {
                             Opcode::StackSlot
                                 | Opcode::StackAllocDyn
                                 | Opcode::InlineAsm
+                                | Opcode::Gpu
                                 | Opcode::CallUnwind
                                 | Opcode::ResumeUnwind
                                 | Opcode::TailCall

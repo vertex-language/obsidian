@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::bitcode::tags::*;
 use crate::bitcode::{BitcodeError, BITCODE_MAGIC, BITCODE_VERSION};
 use crate::func::Function;
-use crate::meta::{FnAttrs, ParamAttr, SourceLoc, SymAttrs};
+use crate::meta::{Access, FnAttrs, KernelAttrs, KernelParam, MemSpace, ParamAttr, SourceLoc, SymAttrs};
 use crate::module::{ConstDef, DataReloc, ExternFn, GlobalDef, Module, SymKind, TlsDef};
 use crate::node::{
     AsmOperand, AsmRegSpec, Block, BlockData, BrIfTarget, BrTableData, CallUnwindTarget,
@@ -21,6 +21,8 @@ struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
     strings: Vec<String>,
+    /// Format version of the stream being read (v1 lacks the GPU fields).
+    version: u16,
 }
 
 impl<'a> Reader<'a> {
@@ -29,6 +31,7 @@ impl<'a> Reader<'a> {
             bytes,
             pos: 0,
             strings: Vec::new(),
+            version: BITCODE_VERSION,
         }
     }
 
@@ -144,11 +147,18 @@ impl<'a> Reader<'a> {
         let visibility = decode_visibility(self.read_u8()?, self.pos)?;
         let used = self.read_bool()?;
         let section = self.read_opt_str()?;
+        let space = if self.version >= 2 {
+            let raw = self.read_u8()?;
+            MemSpace::from_raw(raw).ok_or_else(|| self.err(format!("invalid MemSpace tag {raw}")))?
+        } else {
+            MemSpace::Generic
+        };
         Ok(SymAttrs {
             align,
             visibility,
             section,
             used,
+            space,
         })
     }
 
@@ -205,14 +215,15 @@ pub fn decode_bitcode(bytes: &[u8]) -> Result<Module, BitcodeError> {
         return Err(BitcodeError::new(0, "invalid .obsbc magic (expected \"OBSB\")"));
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if version != BITCODE_VERSION {
+    if version == 0 || version > BITCODE_VERSION {
         return Err(BitcodeError::new(
             4,
-            format!("unsupported .obsbc version {version} (expected {BITCODE_VERSION})"),
+            format!("unsupported .obsbc version {version} (expected 1..={BITCODE_VERSION})"),
         ));
     }
 
     let mut r = Reader::new(bytes);
+    r.version = version;
     r.pos = 8;
 
     // String table:
@@ -235,6 +246,12 @@ pub fn decode_bitcode(bytes: &[u8]) -> Result<Module, BitcodeError> {
     let obj_format = decode_obj_format(r.read_u8()?, r.pos)?;
     let features = r.read_uvarint()?;
     let tls_model = decode_tls_model(r.read_u8()?, r.pos)?;
+    let os_version = if r.version >= 2 {
+        (r.read_u8()?, r.read_u8()?)
+    } else {
+        (0, 0)
+    };
+    let gpu = if r.version >= 3 { r.read_uvarint()? as u16 } else { 0 };
     let target = Target {
         arch,
         os,
@@ -244,6 +261,8 @@ pub fn decode_bitcode(bytes: &[u8]) -> Result<Module, BitcodeError> {
         obj_format,
         features,
         tls_model,
+        os_version,
+        gpu,
     };
 
     // 2. Source files & global_asm:
@@ -366,6 +385,21 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
     let section = r.read_opt_str()?;
     let param_attrs = r.read_param_attrs()?;
     let ret_ext = decode_arg_ext(r.read_u8()?, r.pos)?;
+    let kernel = if r.version >= 2 && r.read_bool()? {
+        let max_threads = r.read_uvarint()? as u32;
+        let n = r.read_usize()?;
+        let mut params = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let raw = r.read_u8()?;
+            let space = MemSpace::from_raw(raw).ok_or_else(|| r.err(format!("invalid MemSpace tag {raw}")))?;
+            let elem = decode_type(r.read_u8()?, r.pos)?;
+            let access = if r.read_u8()? == 1 { Access::Read } else { Access::ReadWrite };
+            params.push(KernelParam { space, elem, access });
+        }
+        Some(KernelAttrs { params, max_threads })
+    } else {
+        None
+    };
 
     let attrs = FnAttrs {
         inline,
@@ -379,6 +413,7 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
         section,
         param_attrs,
         ret_ext,
+        kernel,
     };
 
     let param_types = r.read_types()?;

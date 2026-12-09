@@ -1,0 +1,13 @@
+[package]
+name = "obsidian-codegen-nvptx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] NVIDIA GPU backend — .obs kernels to PTX text for the CUDA driver"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-gpu.workspace = true
+
+[dev-dependencies]
+obsidian-opt.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "obsidian-codegen-air"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] Apple GPU backend — .obs kernels to AIR (typed-pointer LLVM bitcode) and .metallib"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-gpu.workspace = true
+obsidian-llvm-bc.workspace = true
+obsidian-metallib.workspace = true
+
+[dev-dependencies]
+obsidian-opt.workspace = true

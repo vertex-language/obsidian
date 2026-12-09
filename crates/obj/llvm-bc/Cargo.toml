@@ -1,0 +1,8 @@
+[package]
+name = "obsidian-llvm-bc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] LLVM bitcode writer — typed-pointer LLVM IR model, bitstream encoder and .ll printer (for AIR, later DXIL)"
+
+[dependencies]

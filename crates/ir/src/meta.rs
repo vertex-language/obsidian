@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use crate::types::Visibility;
+use crate::types::{Type, Visibility};
 
 /// Sub-32-bit integer parameter/return sign- or zero-extension ABI attribute (`zext` / `sext`).
 #[repr(u8)]
@@ -164,6 +164,110 @@ pub struct FnAttrs {
     pub param_attrs: Vec<ParamAttr>,
     /// Optional narrow integer return sign/zero extension attribute (`zext`, `sext`).
     pub ret_ext: ArgExt,
+    /// `Some` for a GPU kernel (`kernel fn @name(...)`): how each parameter is bound.
+    pub kernel: Option<KernelAttrs>,
+}
+
+/// GPU memory space of a pointer (`ptr(device, ...)`, `space(group)`).
+///
+/// The IR names spaces; each GPU backend numbers them. On CPU targets every space is plain memory.
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum MemSpace {
+    /// No space given: plain `ptr`. GPU backends infer the space from where the pointer came from.
+    #[default]
+    Generic = 0,
+    /// Device (global) memory: buffers.
+    Device  = 1,
+    /// Read-only constant memory.
+    Const   = 2,
+    /// Memory shared by one workgroup (threadgroup / shared / LDS).
+    Group   = 3,
+    /// Per-thread memory: stack slots.
+    Private = 4,
+}
+
+impl MemSpace {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Device  => "device",
+            Self::Const   => "const",
+            Self::Group   => "group",
+            Self::Private => "private",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "generic" => Some(Self::Generic),
+            "device"  => Some(Self::Device),
+            "const"   => Some(Self::Const),
+            "group"   => Some(Self::Group),
+            "private" => Some(Self::Private),
+            _ => None,
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Generic),
+            1 => Some(Self::Device),
+            2 => Some(Self::Const),
+            3 => Some(Self::Group),
+            4 => Some(Self::Private),
+            _ => None,
+        }
+    }
+}
+
+/// How a kernel uses the memory behind a pointer parameter.
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum Access {
+    #[default]
+    ReadWrite = 0,
+    Read      = 1,
+}
+
+/// How one kernel parameter is bound.
+///
+/// A pointer parameter (`ptr(device, f32, read)`) names its memory space, element type and access.
+/// A scalar parameter has `space == MemSpace::Generic` and `elem` equal to its own type; each
+/// backend decides how it is passed (on AIR, a `constant T&` buffer).
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct KernelParam {
+    pub space: MemSpace,
+    pub elem: Type,
+    pub access: Access,
+}
+
+impl KernelParam {
+    /// A scalar parameter of type `ty`.
+    #[inline]
+    pub const fn scalar(ty: Type) -> Self {
+        Self { space: MemSpace::Generic, elem: ty, access: Access::Read }
+    }
+
+    /// A pointer parameter into `space`, to elements of `elem`.
+    #[inline]
+    pub const fn buffer(space: MemSpace, elem: Type, access: Access) -> Self {
+        Self { space, elem, access }
+    }
+
+    #[inline]
+    pub const fn is_pointer(self) -> bool {
+        !matches!(self.space, MemSpace::Generic)
+    }
+}
+
+/// Attributes of a GPU kernel (`kernel fn`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct KernelAttrs {
+    /// One entry per parameter, in order.
+    pub params: Vec<KernelParam>,
+    /// `threads(max=N)`: the largest workgroup the kernel is dispatched with, or `0`.
+    pub max_threads: u32,
 }
 
 /// Compact attributes attached to module-level globals and constants (`ConstDef`, `GlobalDef`, `TlsDef`).
@@ -177,6 +281,8 @@ pub struct SymAttrs {
     pub section: Option<String>,
     /// Prevents the linker from garbage-collecting this symbol (`#[used]`).
     pub used: bool,
+    /// GPU memory space (`space(group)`); `Generic` for ordinary data.
+    pub space: MemSpace,
 }
 
 /// Compact 8-byte source location (`@loc(file_id, line, col)`).

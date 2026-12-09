@@ -402,6 +402,99 @@ pub(super) fn check_instruction(
                 ));
             }
         }
+        Opcode::Gpu => {
+            let err = |msg: String, errors: &mut Vec<VerifyError>| {
+                errors.push(VerifyError::func_err(func, Some(bb), Some(inst_val), msg));
+            };
+            if let Some(m) = module {
+                if !m.target.arch.is_gpu() {
+                    err(format!("gpu.* operations need a GPU target, not {}", m.target.arch.as_str()), errors);
+                }
+            }
+            match crate::opcode::GpuOp::from_raw(node.subop) {
+                None => err(format!("invalid GpuOp subop {}", node.subop), errors),
+                Some(op) => {
+                    use crate::opcode::GpuOp as G;
+                    let want_ty = match op {
+                        _ if op.is_query() => Some(Type::I32),
+                        G::Barrier => Some(Type::Void),
+                        G::Ballot => Some(Type::I64),
+                        G::Any | G::All | G::IsFirst => Some(Type::I1),
+                        _ => None,
+                    };
+                    if let Some(t) = want_ty {
+                        if node.ty != t {
+                            err(format!("gpu.{} produces {:?}, got {:?}", op.as_str(), t, node.ty), errors);
+                        }
+                    } else if !matches!(node.ty, Type::I32 | Type::F32) {
+                        err(format!("gpu.{} works on i32 or f32 values, got {:?}", op.as_str(), node.ty), errors);
+                    } else if node.ty == Type::I32 && matches!(op, G::ReduceMin | G::ReduceMax) {
+                        err(format!("i32 gpu.{} needs a sign: use {}_s or {}_u", op.as_str(), op.as_str(), op.as_str()), errors);
+                    } else if node.ty == Type::F32
+                        && matches!(op, G::ReduceMinS | G::ReduceMinU | G::ReduceMaxS | G::ReduceMaxU)
+                    {
+                        err(format!("gpu.{} is for i32; f32 uses reduce.min / reduce.max", op.as_str()), errors);
+                    }
+                    if op == G::Barrier && node.args[0] & !(G::MEM_DEVICE | G::MEM_GROUP) != 0 {
+                        err(format!("gpu.barrier has unknown memory flags {:#x}", node.args[0]), errors);
+                    }
+                    let n = op.operand_count();
+                    if n >= 1 {
+                        let a = val_ty(Value(node.args[0]));
+                        let want = match op {
+                            G::Ballot | G::Any | G::All => Some(Type::I1),
+                            _ => Some(node.ty),
+                        };
+                        if a != want {
+                            err(format!("gpu.{} operand 0 must be {:?}, got {:?}", op.as_str(), want, a), errors);
+                        }
+                    }
+                    if n >= 2 && val_ty(Value(node.args[1])) != Some(Type::I32) {
+                        err(format!("gpu.{} lane operand must be i32", op.as_str()), errors);
+                    }
+                }
+            }
+        }
+        Opcode::FMath => {
+            if !matches!(node.ty, Type::F32 | Type::F64) {
+                errors.push(VerifyError::func_err(
+                    func,
+                    Some(bb),
+                    Some(inst_val),
+                    format!("math operations need f32 or f64, got {:?}", node.ty),
+                ));
+            }
+            match crate::opcode::MathOp::from_raw(node.subop) {
+                None => errors.push(VerifyError::func_err(
+                    func,
+                    Some(bb),
+                    Some(inst_val),
+                    format!("invalid MathOp subop {:#x}", node.subop),
+                )),
+                Some(op) => {
+                    for i in 0..op.arity() {
+                        if val_ty(Value(node.args[i])) != Some(node.ty) {
+                            errors.push(VerifyError::func_err(
+                                func,
+                                Some(bb),
+                                Some(inst_val),
+                                format!("{:?}.{} operand {i} must be {:?}", node.ty, op.as_str(), node.ty),
+                            ));
+                        }
+                    }
+                }
+            }
+            if let Some(m) = module {
+                if !m.target.arch.is_gpu() {
+                    errors.push(VerifyError::func_err(
+                        func,
+                        Some(bb),
+                        Some(inst_val),
+                        format!("{} has no lowering for math operations yet", m.target.arch.as_str()),
+                    ));
+                }
+            }
+        }
         Opcode::Ret => {
             if let Some(vals) = func.value_lists.get(node.args[0] as usize) {
                 if vals.len() != func.return_types.len() {

@@ -22,6 +22,10 @@ obsidian-codegen-x86.workspace = true
 obsidian-codegen-aarch64.workspace = true
 obsidian-codegen-systemz.workspace = true
 obsidian-codegen-m68k.workspace = true
+obsidian-codegen-air.workspace = true
+obsidian-codegen-nvptx.workspace = true
+obsidian-llvm-bc.workspace = true
+obsidian-metallib.workspace = true
 obsidian-isa-x86.workspace = true
 obsidian-isa-systemz.workspace = true
 obsidian-isa-m68k.workspace = true
@@ -54,10 +58,15 @@ members = [
     "crates/obj/dwarf",
     "crates/obj/ld",
     "crates/obj/jit",
+    "crates/obj/llvm-bc",
+    "crates/obj/metallib",
     "crates/codegen/x86",
     "crates/codegen/aarch64",
     "crates/codegen/systemz",
     "crates/codegen/m68k",
+    "crates/codegen/air",
+    "crates/codegen/nvptx",
+    "crates/gpu",
     "crates/cli",
 ]
 default-members = [
@@ -78,11 +87,16 @@ default-members = [
     "crates/obj/ar",
     "crates/obj/dwarf",
     "crates/obj/ld",
+    "crates/obj/llvm-bc",
+    "crates/obj/metallib",
     "crates/obj/jit",
     "crates/codegen/x86",
     "crates/codegen/aarch64",
     "crates/codegen/systemz",
     "crates/codegen/m68k",
+    "crates/codegen/air",
+    "crates/codegen/nvptx",
+    "crates/gpu",
     "crates/cli",
 ]
 resolver = "3"
@@ -110,6 +124,11 @@ obsidian-ar = { path = "crates/obj/ar" }
 obsidian-dwarf = { path = "crates/obj/dwarf" }
 obsidian-ld = { path = "crates/obj/ld" }
 obsidian-jit = { path = "crates/obj/jit" }
+obsidian-llvm-bc = { path = "crates/obj/llvm-bc" }
+obsidian-metallib = { path = "crates/obj/metallib" }
+obsidian-codegen-air = { path = "crates/codegen/air" }
+obsidian-codegen-nvptx = { path = "crates/codegen/nvptx" }
+obsidian-gpu = { path = "crates/gpu" }
 obsidian-codegen-x86 = { path = "crates/codegen/x86" }
 obsidian-codegen-aarch64 = { path = "crates/codegen/aarch64" }
 obsidian-codegen-systemz = { path = "crates/codegen/systemz" }

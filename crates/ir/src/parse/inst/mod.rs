@@ -30,6 +30,7 @@ pub(super) fn parse_function_body(
     func.attrs.noreturn = hdr.noreturn;
     func.attrs.no_prologue = hdr.no_prologue;
     func.attrs.align = hdr.align;
+    func.attrs.kernel = hdr.kernel.clone();
 
     let mut val_map: BTreeMap<String, Value> = BTreeMap::new();
     let mut bb_map: BTreeMap<String, Block> = BTreeMap::new();
@@ -162,7 +163,7 @@ fn parse_bb_and_args(
     }
 }
 
-fn split_top_level_commas(s: &str) -> Vec<&str> {
+pub(super) fn split_top_level_commas(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut start = 0usize;

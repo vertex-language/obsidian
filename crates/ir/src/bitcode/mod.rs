@@ -5,7 +5,7 @@
 //!
 //! ## Wire Format (`.obsbc` v1)
 //! - 4-byte magic: `b"OBSB"`
-//! - 2-byte little-endian format version (`BITCODE_VERSION = 1`)
+//! - 2-byte little-endian format version (`BITCODE_VERSION = 3`; v1 and v2 are still read)
 //! - 2-byte flags (`0`)
 //! - Deduplicated UTF-8 string table (`count: uvarint`, then `(len: uvarint, utf8 bytes)` entries)
 //! - Module header (`name: str_id`, `Target`, `source_files: [str_id]`, `global_asm: [str_id]`)
@@ -26,7 +26,9 @@ pub use crate::bitcode::encode::encode_bitcode;
 pub const BITCODE_MAGIC: [u8; 4] = *b"OBSB";
 
 /// Current `.obsbc` binary bitcode format version.
-pub const BITCODE_VERSION: u16 = 1;
+/// v2 adds `Target::os_version`, `FnAttrs::kernel` and `SymAttrs::space`; v3 adds `Target::gpu`.
+/// Older streams still decode.
+pub const BITCODE_VERSION: u16 = 3;
 
 /// Error returned when decoding malformed or unsupported `.obsbc` binary bitcode.
 #[derive(Clone, Debug, Eq, PartialEq)]

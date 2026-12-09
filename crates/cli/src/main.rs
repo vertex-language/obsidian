@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use obsidian::{ir, jit, ld, obj, opt};
+use obsidian::{codegen_air, codegen_nvptx, ir, jit, ld, obj, opt};
 
 fn usage() -> ! {
     eprintln!(
@@ -14,13 +14,16 @@ fn usage() -> ! {
            obsidian verify  <input.obs> [--strict]\n\
            obsidian opt     <input.obs> [-O0|-O1|-O2|-O3] [-o <output.obs>]\n\
            obsidian compile <input.obs> [--target=<t>] [-O0|-O1|-O2|-O3] [-o <output.o>]\n\
+                            [--emit=metallib|air|air-ll|ptx] [--fast-math]   (GPU targets)\n\
            obsidian build   <inputs.obs...> [--target=<t>] [--features=<spec>] [-O0|-O1|-O2|-O3] [--entry=<name>]\n\
                             [--dynamic | --pie | --shared [--soname=<name>]] [--lib=<path[:sym1,sym2]>] [--no-sign] [-o <out>]\n\
            obsidian run     <input.obs> [-O0|-O1|-O2|-O3] [--fn=<name>]\n\
          \n\
          TARGETS:\n\
            x86_64-linux | x86_64-macos | x86_64-windows |\n\
-           aarch64-linux | aarch64-macos | aarch64-windows"
+           aarch64-linux | aarch64-macos | aarch64-windows |\n\
+           air64-macos13 | air64-macos14 | air64-macos15 | air64-macos26   (Apple GPU, .metallib)\n\
+           nvptx64 | nvptx64-sm80 | nvptx64-sm90 | nvptx64-sm86-ptx7.1   (NVIDIA GPU, .ptx; default sm_75)"
     );
     process::exit(2);
 }
@@ -39,6 +42,9 @@ fn parse_target_flag(s: &str) -> Option<ir::Target> {
             Some(ir::Target::systemz_linux())
         }
         "m68k" | "m68k-bare" | "m68k-unknown-none" => Some(ir::Target::m68k_bare()),
+        "air64" | "air64-macos" => Some(ir::Target::air64_macos(13, 0)),
+        s if s.starts_with("air64") => ir::parse_air_triple(s),
+        s if s.starts_with("nvptx64") => ir::parse_nvptx_triple(s),
         _ => None,
     }
 }
@@ -178,6 +184,8 @@ fn main() {
     let mut soname: Option<String> = None;
     let mut dynamic_libs: Vec<ld::DynamicLib> = Vec::new();
     let mut no_sign = false;
+    let mut emit: Option<String> = None;
+    let mut fast_math = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -193,6 +201,10 @@ fn main() {
             "--pie" => pie = true,
             "--shared" => shared = true,
             "--no-sign" => no_sign = true,
+            "--fast-math" => fast_math = true,
+            s if s.starts_with("--emit=") => {
+                emit = Some(s["--emit=".len()..].to_string());
+            }
             "-o" => {
                 i += 1;
                 if i >= args.len() {
@@ -416,7 +428,82 @@ fn main() {
                 stats.calls_inlined
             );
         }
+        "compile" if module.target.arch == ir::Arch::Air64 => {
+            if opt_level != opt::OptLevel::None {
+                opt::optimize_module(&mut module, opt_level);
+            }
+            let options = codegen_air::AirOptions { fast_math };
+            let air = codegen_air::lower_module(&module, &options).unwrap_or_else(|e| {
+                eprintln!("{}: {e}", input_paths[0]);
+                process::exit(1);
+            });
+            let (bytes, ext, what) = match emit.as_deref().unwrap_or("metallib") {
+                "metallib" => (air.metallib(), "metallib", "metallib"),
+                "air" => (air.bitcode(), "air", "AIR bitcode"),
+                "air-ll" | "ll" => (air.text().into_bytes(), "ll", "AIR text"),
+                other => {
+                    eprintln!("error: unknown --emit `{other}` (metallib, air, air-ll)");
+                    process::exit(2);
+                }
+            };
+            let dst = out_path.unwrap_or_else(|| format!("{}.{ext}", module.name));
+            if dst == "-" {
+                use std::io::Write;
+                std::io::stdout().write_all(&bytes).unwrap();
+                return;
+            }
+            fs::write(&dst, &bytes).unwrap_or_else(|e| {
+                eprintln!("error writing `{dst}`: {e}");
+                process::exit(1);
+            });
+            let names: Vec<&str> = air.kernels.iter().map(|(n, _)| n.as_str()).collect();
+            println!(
+                "Wrote {what} ({} bytes, AIR {}.{}, macOS {}.{}, kernels: {}) -> {dst}",
+                bytes.len(),
+                air.air.0,
+                air.air.1,
+                air.os.0,
+                air.os.1,
+                names.join(", ")
+            );
+        }
+        "compile" if module.target.arch == ir::Arch::NvPtx64 => {
+            if opt_level != opt::OptLevel::None {
+                opt::optimize_module(&mut module, opt_level);
+            }
+            if let Some(e) = emit.as_deref().filter(|e| *e != "ptx") {
+                eprintln!("error: unknown --emit `{e}` for nvptx64 (ptx)");
+                process::exit(2);
+            }
+            let options = codegen_nvptx::PtxOptions { fast_math };
+            let ptx = codegen_nvptx::lower_module(&module, &options).unwrap_or_else(|e| {
+                eprintln!("{}: {e}", input_paths[0]);
+                process::exit(1);
+            });
+            let dst = out_path.unwrap_or_else(|| format!("{}.ptx", module.name));
+            if dst == "-" {
+                print!("{}", ptx.text);
+                return;
+            }
+            fs::write(&dst, &ptx.text).unwrap_or_else(|e| {
+                eprintln!("error writing `{dst}`: {e}");
+                process::exit(1);
+            });
+            let names: Vec<&str> = ptx.kernels.iter().map(|k| k.name.as_str()).collect();
+            println!(
+                "Wrote PTX ({} bytes, sm_{}, PTX {}.{}, kernels: {}) -> {dst}",
+                ptx.text.len(),
+                ptx.sm,
+                ptx.ptx.0,
+                ptx.ptx.1,
+                names.join(", ")
+            );
+        }
         "compile" => {
+            if emit.is_some() || fast_math {
+                eprintln!("error: --emit and --fast-math are for GPU targets");
+                process::exit(2);
+            }
             let bytes = obsidian::compile_module_to_object_opt(&mut module, opt_level);
             let dst = out_path.unwrap_or_else(|| {
                 let ext = if module.target.obj_format == ir::ObjFormat::Coff {

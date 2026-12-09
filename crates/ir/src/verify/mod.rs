@@ -164,7 +164,59 @@ pub fn verify_module_with_options(
         check_relocs("tls", &t.name, t.bytes.len(), &t.relocs, &mut errors);
     }
 
-    // 3. Verify every function in the module:
+    // 3. GPU kernels and memory spaces:
+    for func in &module.functions {
+        if let Some(k) = &func.attrs.kernel {
+            if !module.target.arch.is_gpu() {
+                errors.push(VerifyError::module_err(format!(
+                    "kernel @{} needs a GPU target, not {}",
+                    func.name,
+                    module.target.arch.as_str()
+                )));
+            }
+            if k.params.len() != func.param_types.len() {
+                errors.push(VerifyError::module_err(format!(
+                    "kernel @{} describes {} params but has {}",
+                    func.name,
+                    k.params.len(),
+                    func.param_types.len()
+                )));
+            }
+            for (i, (p, &ty)) in k.params.iter().zip(&func.param_types).enumerate() {
+                let ok = if p.is_pointer() {
+                    ty == Type::Ptr && !matches!(p.elem, Type::Void | Type::Ptr)
+                } else {
+                    ty == p.elem && !matches!(ty, Type::Void | Type::Ptr)
+                };
+                if !ok {
+                    errors.push(VerifyError::module_err(format!(
+                        "kernel @{} param {i}: {:?} does not match its binding ({}, {:?})",
+                        func.name,
+                        ty,
+                        p.space.as_str(),
+                        p.elem
+                    )));
+                }
+            }
+            if !func.return_types.is_empty() {
+                errors.push(VerifyError::module_err(format!(
+                    "kernel @{} must not return values",
+                    func.name
+                )));
+            }
+        }
+    }
+    for g in &module.globals {
+        if g.attrs.space != crate::meta::MemSpace::Generic && !module.target.arch.is_gpu() {
+            errors.push(VerifyError::module_err(format!(
+                "global @{} has space({}) on a CPU target",
+                g.name,
+                g.attrs.space.as_str()
+            )));
+        }
+    }
+
+    // 4. Verify every function in the module:
     for func in &module.functions {
         verify_function_inner(func, Some(module), opts, &mut errors);
     }
@@ -190,6 +242,11 @@ fn for_each_operand_checked(func: &Function, node: &InstNode, mut f: impl FnMut(
         | Opcode::Trap
         | Opcode::SpinHint
         | Opcode::MemFence => {}
+        Opcode::Gpu | Opcode::FMath => {
+            for i in 0..node.gpu_operand_count() {
+                f(Value(node.args[i]));
+            }
+        }
         Opcode::Load | Opcode::LoadExt | Opcode::AtomicLoad | Opcode::ResumeUnwind => {
             f(Value(node.args[0]));
         }

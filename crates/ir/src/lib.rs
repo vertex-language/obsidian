@@ -20,7 +20,8 @@ pub use crate::bitcode::{
 };
 pub use crate::func::Function;
 pub use crate::meta::{
-    ArgExt, BranchHint, FnAttrs, InlineAttr, OptAttr, ParamAttr, SourceLoc, SymAttrs,
+    Access, ArgExt, BranchHint, FnAttrs, InlineAttr, KernelAttrs, KernelParam, MemSpace, OptAttr,
+    ParamAttr, SourceLoc, SymAttrs,
 };
 pub use crate::module::{ConstDef, DataReloc, ExternFn, GlobalDef, Module, SymKind, TlsDef};
 pub use crate::node::{
@@ -28,9 +29,9 @@ pub use crate::node::{
     CallUnwindTarget, InlineAsmData, InstFlags, InstNode, Sym, Value,
 };
 pub use crate::opcode::{
-    AtomicRmwOp, FloatCC, IntCC, LoadExtKind, MemOrder, Opcode, TrapReason,
+    AtomicRmwOp, FloatCC, GpuOp, IntCC, LoadExtKind, MathOp, MemOrder, Opcode, TrapReason,
 };
-pub use crate::parse::{parse_module, ParseError};
+pub use crate::parse::{parse_air_triple, parse_module, parse_nvptx_triple, ParseError};
 pub use crate::target::{
     AArch64Features, Abi, Arch, Endian, ObjFormat, Os, Target, TlsModel, X86Features,
 };
@@ -45,7 +46,8 @@ pub use crate::verify::{
 pub mod ir {
     pub use crate::{
         decode_bitcode, encode_bitcode, parse_module, verify_function,
-        verify_function_with_options, verify_module, verify_module_with_options, Abi, Arch,
+        verify_function_with_options, verify_module, verify_module_with_options, Abi, Access, Arch,
+        GpuOp, KernelAttrs, KernelParam, MathOp, MemSpace,
         ArgExt, AsmOperand, AsmOptions, AsmRegSpec, AtomicRmwOp, BitcodeError, Block, BlockData,
         BranchHint, BrIfTarget, BrTableData, CallConv, ConstDef, DataReloc, Endian, ExternFn,
         FloatCC, FnAttrs, Function, GlobalDef, InlineAsmData, InlineAttr, InstFlags, InstNode,

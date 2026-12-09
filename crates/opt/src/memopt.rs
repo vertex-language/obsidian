@@ -216,6 +216,7 @@ pub fn optimize_memory_ops(func: &mut Function) -> usize {
                 | Opcode::AtomicRmw
                 | Opcode::AtomicCas
                 | Opcode::MemFence
+                | Opcode::Gpu
                 | Opcode::VaStart
                 | Opcode::VaArg => {
                     known.clear();

@@ -19,6 +19,8 @@ pub use crate::asm_emit::{
 pub use obsidian_abi as abi;
 pub use obsidian_ar as ar;
 pub use obsidian_codegen_aarch64 as codegen_aarch64;
+pub use obsidian_codegen_air as codegen_air;
+pub use obsidian_codegen_nvptx as codegen_nvptx;
 pub use obsidian_codegen_m68k as codegen_m68k;
 pub use obsidian_codegen_systemz as codegen_systemz;
 pub use obsidian_codegen_x86 as codegen_x86;
@@ -29,7 +31,9 @@ pub use obsidian_ir as ir;
 #[cfg(feature = "jit")]
 pub use obsidian_jit as jit;
 pub use obsidian_ld as ld;
+pub use obsidian_llvm_bc as llvm_bc;
 pub use obsidian_macho as macho;
+pub use obsidian_metallib as metallib;
 pub use obsidian_obj as obj;
 pub use obsidian_opt as opt;
 pub use obsidian_regalloc as regalloc;
@@ -45,8 +49,16 @@ pub mod isa {
 
 /// Compiles an [`ir::Module`] into a format-agnostic [`obj::Artifact`] by dispatching on `module.target.arch`.
 /// Automatically attaches DWARF `.debug_line` bytes when the module carries [`ir::SourceLoc`] metadata.
+///
+/// # Panics
+/// On GPU targets, which produce no object files: use [`compile_module_to_metallib`] or
+/// [`compile_module_to_ptx`].
 pub fn compile_module_to_artifact(module: &ir::Module) -> obj::Artifact {
     let mut art = match module.target.arch {
+        a if a.is_gpu() => panic!(
+            "{} is a GPU target: compile it with compile_module_to_metallib (air64) or compile_module_to_ptx (nvptx64)",
+            a.as_str()
+        ),
         ir::Arch::X86_64 => codegen_x86::compile_module(module),
         ir::Arch::AArch64 => codegen_aarch64::compile_module(module),
         ir::Arch::SystemZ => codegen_systemz::compile_module(module),
@@ -117,6 +129,44 @@ pub fn compile_modules_to_archive(modules: &[(&str, &ir::Module)]) -> Vec<u8> {
         })
         .collect();
     ar::emit_archive(kind, &members)
+}
+
+/// Compiles an `air64` [`ir::Module`]'s kernels into a `.metallib` (Apple GPUs), one AIR
+/// bitcode module per kernel, for `module.target.os_version` (macOS 13 when unset).
+pub fn compile_module_to_metallib(
+    module: &ir::Module,
+    options: &codegen_air::AirOptions,
+) -> Result<Vec<u8>, codegen_air::AirError> {
+    codegen_air::compile_metallib(module, options)
+}
+
+/// Optimizes an `air64` [`ir::Module`] in place at `level`, then compiles it to a `.metallib`.
+pub fn compile_module_to_metallib_opt(
+    module: &mut ir::Module,
+    level: opt::OptLevel,
+    options: &codegen_air::AirOptions,
+) -> Result<Vec<u8>, codegen_air::AirError> {
+    opt::optimize_module(module, level);
+    compile_module_to_metallib(module, options)
+}
+
+/// Compiles an `nvptx64` [`ir::Module`]'s kernels to PTX text (NVIDIA GPUs) for
+/// `module.target.gpu` (`sm_75` when unset). Load it with `cuModuleLoadData`.
+pub fn compile_module_to_ptx(
+    module: &ir::Module,
+    options: &codegen_nvptx::PtxOptions,
+) -> Result<alloc::string::String, codegen_nvptx::PtxError> {
+    codegen_nvptx::compile_ptx(module, options)
+}
+
+/// Optimizes an `nvptx64` [`ir::Module`] in place at `level`, then compiles it to PTX.
+pub fn compile_module_to_ptx_opt(
+    module: &mut ir::Module,
+    level: opt::OptLevel,
+    options: &codegen_nvptx::PtxOptions,
+) -> Result<alloc::string::String, codegen_nvptx::PtxError> {
+    opt::optimize_module(module, level);
+    compile_module_to_ptx(module, options)
 }
 
 #[cfg(test)]

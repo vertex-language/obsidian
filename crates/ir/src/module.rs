@@ -223,6 +223,17 @@ impl Module {
         sym
     }
 
+    /// Declares `size` bytes of GPU memory shared by one workgroup (`global @name: [N x i8], space(group)`).
+    ///
+    /// Group memory has no initializer: each workgroup starts with undefined contents.
+    pub fn add_group_buffer(&mut self, name: &str, size: u32, align: u32) -> Sym {
+        let sym = self.add_global_bytes_with_linkage(name, &alloc::vec![0u8; size as usize], align, &[], Linkage::Local, false);
+        if let SymKind::Global(idx) = self.symbols[sym.index()].1 {
+            self.globals[idx].attrs.space = crate::meta::MemSpace::Group;
+        }
+        sym
+    }
+
     /// Forward-declares an external or to-be-defined static variable (`Linkage::Extern`) and returns its [`Sym`].
     /// If a symbol with `name` already exists, returns its existing [`Sym`].
     pub fn declare_static(&mut self, name: &str, align: u32) -> Sym {

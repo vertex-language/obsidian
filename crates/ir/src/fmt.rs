@@ -115,13 +115,28 @@ impl Function {
         if self.attrs.align > 0 {
             write!(f, " align({})", self.attrs.align)?;
         }
+        if let Some(k) = &self.attrs.kernel {
+            f.write_str(" kernel")?;
+            if k.max_threads > 0 {
+                write!(f, " max_threads({})", k.max_threads)?;
+            }
+        }
         write!(f, " fn @{}(", self.name)?;
         let entry_params = &self.blocks[0].params;
         for (i, (&val, &ty)) in entry_params.iter().zip(self.param_types.iter()).enumerate() {
             if i > 0 {
                 f.write_str(", ")?;
             }
-            write!(f, "%v{}: {}", val.0, ty.as_str())?;
+            let binding = self.attrs.kernel.as_ref().and_then(|k| k.params.get(i)).filter(|p| p.is_pointer());
+            if let Some(p) = binding {
+                write!(f, "%v{}: ptr({}, {}", val.0, p.space.as_str(), p.elem.as_str())?;
+                if p.access == crate::meta::Access::Read {
+                    f.write_str(", read")?;
+                }
+                f.write_char(')')?;
+            } else {
+                write!(f, "%v{}: {}", val.0, ty.as_str())?;
+            }
         }
         f.write_char(')')?;
         fmt_return_types(f, &self.return_types)?;
@@ -316,6 +331,36 @@ impl Function {
                     }
                     Opcode::MemFence => {
                         write!(f, "mem.fence.{}", fmt_mem_order(node.subop))?;
+                    }
+                    Opcode::Gpu => {
+                        let op = crate::opcode::GpuOp::from_raw(node.subop);
+                        let name = op.map_or("invalid", |op| op.as_str());
+                        if op.is_some_and(|op| op.is_typed()) {
+                            write!(f, "{}.gpu.{name}", node.ty.as_str())?;
+                        } else {
+                            write!(f, "gpu.{name}")?;
+                        }
+                        if op == Some(crate::opcode::GpuOp::Barrier) {
+                            let mut sep = " ";
+                            if node.args[0] & crate::opcode::GpuOp::MEM_DEVICE != 0 {
+                                write!(f, "{sep}device")?;
+                                sep = ", ";
+                            }
+                            if node.args[0] & crate::opcode::GpuOp::MEM_GROUP != 0 {
+                                write!(f, "{sep}group")?;
+                            }
+                        }
+                        for i in 0..node.gpu_operand_count() {
+                            write!(f, "{}%v{}", if i == 0 { " " } else { ", " }, node.args[i])?;
+                        }
+                    }
+                    Opcode::FMath => {
+                        let name = crate::opcode::MathOp::from_raw(node.subop).map_or("invalid", |op| op.as_str());
+                        let fast = if node.subop & crate::opcode::MathOp::FAST != 0 { ".fast" } else { "" };
+                        write!(f, "{}.{name}{fast}", node.ty.as_str())?;
+                        for i in 0..node.gpu_operand_count() {
+                            write!(f, "{}%v{}", if i == 0 { " " } else { ", " }, node.args[i])?;
+                        }
                     }
                     Opcode::Call => {
                         let sym = Sym(node.args[0]);
@@ -577,6 +622,14 @@ impl fmt::Display for Module {
         if self.target.tls_model == crate::target::TlsModel::Emulated {
             f.write_str(", tls=emulated")?;
         }
+        if self.target.gpu != 0 && self.target.arch == crate::target::Arch::NvPtx64 {
+            write!(f, ", gpu=sm_{}", self.target.gpu)?;
+            if self.target.os_version != (0, 0) {
+                write!(f, ", ptx={}.{}", self.target.os_version.0, self.target.os_version.1)?;
+            }
+        } else if self.target.os_version != (0, 0) {
+            write!(f, ", os_version={}.{}", self.target.os_version.0, self.target.os_version.1)?;
+        }
         f.write_char('\n')?;
 
         if !self.consts.is_empty() || !self.globals.is_empty() || !self.tls_vars.is_empty() || !self.extern_fns.is_empty() {
@@ -598,6 +651,17 @@ impl fmt::Display for Module {
             )?;
         }
         for g in &self.globals {
+            if g.attrs.space != crate::meta::MemSpace::Generic {
+                writeln!(
+                    f,
+                    "global @{}: [{} x i8], align={}, space({})",
+                    g.name,
+                    g.bytes.len(),
+                    g.attrs.align,
+                    g.attrs.space.as_str()
+                )?;
+                continue;
+            }
             writeln!(
                 f,
                 "global @{}: {} = {}, align={}",

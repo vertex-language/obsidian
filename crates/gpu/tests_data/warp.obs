@@ -1,0 +1,46 @@
+export kernel fn @warp(%out: ptr(device, i32), %fout: ptr(device, f32)) {
+entry:
+    %tid = gpu.thread_id.x
+    %lid = gpu.lane_id
+    %eight = i32.const 32
+    %slot = i32.mul %tid, %eight
+    %slot64 = i64.ext.u %slot
+    %p = ptr.add %out, %slot64
+    %one = i32.const 1
+    %x = i32.add %lid, %one
+    %incl = i32.gpu.scan.incl.add %x
+    i32.store %p, %incl
+    %excl = i32.gpu.scan.excl.add %x
+    i32.store %p, %excl, offset=4
+    %hundred = i32.const 100
+    %dn = i32.sub %hundred, %lid
+    %mn = i32.gpu.reduce.min_s %dn
+    i32.store %p, %mn, offset=8
+    %mx = i32.gpu.reduce.max_u %lid
+    i32.store %p, %mx, offset=12
+    %sm = i32.gpu.reduce.add %lid
+    i32.store %p, %sm, offset=16
+    %odd = i32.and %lid, %one
+    %zero = i32.const 0
+    %isodd = i32.cmp.ne %odd, %zero
+    %bal = gpu.ballot %isodd
+    %bal32 = i32.trunc %bal
+    i32.store %p, %bal32, offset=20
+    %k = i32.const 1000
+    %xk = i32.add %lid, %k
+    %bf = i32.gpu.broadcast_first %xk
+    i32.store %p, %bf, offset=24
+    %first = gpu.is_first
+    %fi = i32.ext.u %first
+    i32.store %p, %fi, offset=28
+    %fx = f32.from_int.u %lid
+    %fs = f32.gpu.reduce.add %fx
+    %c8 = i32.const 8
+    %fslot = i32.mul %tid, %c8
+    %fslot64 = i64.ext.u %fslot
+    %fp = ptr.add %fout, %fslot64
+    f32.store %fp, %fs
+    %fsc = f32.gpu.scan.incl.add %fx
+    f32.store %fp, %fsc, offset=4
+    ret
+}

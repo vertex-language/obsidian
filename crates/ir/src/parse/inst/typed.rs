@@ -32,6 +32,36 @@ pub(super) fn parse_typed_inst(
     let ty = parse_type(ln, ty_s)?;
     let parts = split_top_level_commas(rest);
 
+    if let Some(name) = op_s.strip_prefix("gpu.") {
+        let op = crate::opcode::GpuOp::from_name(name)
+            .filter(|op| op.is_typed())
+            .ok_or_else(|| ParseError::new(ln, format!("unknown typed GPU operation `{head}`")))?;
+        let a = resolve_val(ln, parts.first().copied().unwrap_or(""), val_map)?;
+        return Ok(alloc::vec![if op.operand_count() == 2 {
+            let lane = resolve_val(ln, parts.get(1).copied().unwrap_or(""), val_map)?;
+            func.gpu_lane(op, ty, a, lane)
+        } else {
+            func.gpu_unary(op, ty, a)
+        }]);
+    }
+    {
+        let (name, fast) = match op_s.strip_suffix(".fast") {
+            Some(n) => (n, true),
+            None => (op_s, false),
+        };
+        if let Some(op) = crate::opcode::MathOp::from_name(name).filter(|_| ty.is_float()) {
+            if parts.len() != op.arity() {
+                return Err(ParseError::new(ln, format!("`{head}` takes {} operands", op.arity())));
+            }
+            let a = resolve_val(ln, parts[0], val_map)?;
+            let b = match op.arity() {
+                2 => Some(resolve_val(ln, parts[1], val_map)?),
+                _ => None,
+            };
+            return Ok(alloc::vec![func.fmath(op, fast, ty, a, b)]);
+        }
+    }
+
     match op_s {
         "const" => {
             let val_s = parts[0];

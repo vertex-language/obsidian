@@ -1,0 +1,9 @@
+[package]
+name = "obsidian-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] GPU analyses shared by the GPU backends: memory-space inference, kernel call graphs, kernel reflection"
+
+[dependencies]
+obsidian-ir.workspace = true

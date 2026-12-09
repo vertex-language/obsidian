@@ -114,6 +114,7 @@ pub(super) fn decode_arch(raw: u8, pos: usize) -> Result<Arch, BitcodeError> {
         Arch::Msp430,
         Arch::XCore,
         Arch::Xtensa,
+        Arch::Air64,
     ];
     ALL.get(raw as usize)
         .copied()
@@ -130,6 +131,7 @@ pub(super) fn decode_os(raw: u8, pos: usize) -> Result<Os, BitcodeError> {
         5 => Ok(Os::Ios),
         6 => Ok(Os::Android),
         7 => Ok(Os::Wasi),
+        8 => Ok(Os::Cuda),
         _ => Err(BitcodeError::new(pos, format!("invalid Os tag {raw}"))),
     }
 }
@@ -162,6 +164,8 @@ pub(super) fn decode_obj_format(raw: u8, pos: usize) -> Result<ObjFormat, Bitcod
         2 => Ok(ObjFormat::Coff),
         3 => Ok(ObjFormat::Wasm),
         4 => Ok(ObjFormat::Raw),
+        5 => Ok(ObjFormat::MetalLib),
+        6 => Ok(ObjFormat::Ptx),
         _ => Err(BitcodeError::new(pos, format!("invalid ObjFormat tag {raw}"))),
     }
 }
