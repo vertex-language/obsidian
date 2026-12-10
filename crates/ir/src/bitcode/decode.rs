@@ -380,6 +380,7 @@ pub fn decode_bitcode(bytes: &[u8]) -> Result<Module, BitcodeError> {
         functions,
         symbols,
         global_asm,
+        symbol_index: Default::default(),
     })
 }
 

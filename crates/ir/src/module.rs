@@ -1,7 +1,9 @@
 //! Top-level `.obs` compilation unit (`ir::Module`) holding `Target`, constants, globals, TLS, externs, and functions.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use crate::func::Function;
 use crate::meta::{ArgExt, ParamAttr, SymAttrs};
 use crate::node::Sym;
@@ -89,6 +91,49 @@ pub struct Module {
     pub symbols: Vec<(String, SymKind)>,
     /// Module-level raw assembly blocks (`global_asm!`) assembled into the module's `.text` / sections.
     pub global_asm: Vec<String>,
+    /// Finds symbols by name for [`Module::find_symbol`]; not part of the module's value.
+    pub symbol_index: SymbolIndex,
+}
+
+/// A name-to-[`Sym`] index over [`Module::symbols`], so declaring a symbol
+/// doesn't search every symbol declared before it.
+///
+/// `symbols` is a public `Vec` that code outside this file appends to, so
+/// the index catches up lazily: each lookup first adds the symbols pushed
+/// since the last one. The first symbol of a name wins, as a front-to-back
+/// search would find.
+#[derive(Clone, Debug, Default)]
+pub struct SymbolIndex {
+    inner: RefCell<SymbolIndexInner>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SymbolIndexInner {
+    by_name: BTreeMap<String, u32>,
+    /// How many of `symbols` are in `by_name`.
+    synced: usize,
+}
+
+impl SymbolIndex {
+    fn find(&self, symbols: &[(String, SymKind)], name: &str) -> Option<Sym> {
+        let mut inner = self.inner.borrow_mut();
+        if inner.synced > symbols.len() {
+            // Symbols were removed: start over.
+            *inner = SymbolIndexInner::default();
+        }
+        for i in inner.synced..symbols.len() {
+            inner.by_name.entry(symbols[i].0.clone()).or_insert(i as u32);
+        }
+        inner.synced = symbols.len();
+        inner.by_name.get(name).map(|&i| Sym(i))
+    }
+}
+
+impl PartialEq for SymbolIndex {
+    /// A cache: two modules with the same symbols are equal whatever it holds.
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Module {
@@ -105,6 +150,7 @@ impl Module {
             functions: Vec::new(),
             symbols: Vec::new(),
             global_asm: Vec::new(),
+            symbol_index: SymbolIndex::default(),
         }
     }
 
@@ -413,10 +459,7 @@ impl Module {
 
     /// Looks up a symbol by name (`without @`) and returns its [`Sym`] if already declared.
     pub fn find_symbol(&self, name: &str) -> Option<Sym> {
-        self.symbols
-            .iter()
-            .position(|(n, _)| n == name)
-            .map(|i| Sym(i as u32))
+        self.symbol_index.find(&self.symbols, name)
     }
 
     /// Returns the symbol name (`without @`) for `sym`.
