@@ -106,7 +106,7 @@ fn verifier_checks_kernel_bindings_and_gpu_types() {
     let mut f = Function::new("k", Linkage::Export, &[Type::Ptr, Type::I32], &[]);
     f.set_kernel(KernelAttrs {
         params: alloc::vec![KernelParam::scalar(Type::I32), KernelParam::scalar(Type::I32)],
-        max_threads: 0,
+        ..Default::default()
     });
     let c = f.i32_const(1);
     f.gpu_lane(GpuOp::Shuffle, Type::I64, c, c);
@@ -119,9 +119,9 @@ fn verifier_checks_kernel_bindings_and_gpu_types() {
     let joined: alloc::vec::Vec<_> = errs.iter().map(|e| format!("{e:?}")).collect();
     let joined = joined.join("\n");
     assert!(joined.contains("param 0"), "{joined}");
-    assert!(joined.contains("works on i32 or f32"), "{joined}");
+    assert!(joined.contains("works on i32, f32, f16 or bf16"), "{joined}");
     assert!(joined.contains("needs a sign"), "{joined}");
-    assert!(joined.contains("f32 uses reduce.min"), "{joined}");
+    assert!(joined.contains("floats use reduce.min"), "{joined}");
 }
 
 #[test]

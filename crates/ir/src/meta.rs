@@ -166,6 +166,8 @@ pub struct FnAttrs {
     pub ret_ext: ArgExt,
     /// `Some` for a GPU kernel (`kernel fn @name(...)`): how each parameter is bound.
     pub kernel: Option<KernelAttrs>,
+    /// `true` for a Metal `[[visible]]` function (`visible fn @name(...)`) callable via function pointers.
+    pub visible: bool,
 }
 
 /// GPU memory space of a pointer (`ptr(device, ...)`, `space(group)`).
@@ -221,51 +223,260 @@ impl MemSpace {
     }
 }
 
-/// How a kernel uses the memory behind a pointer parameter.
+/// How a kernel uses the memory or texture behind a parameter.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub enum Access {
     #[default]
     ReadWrite = 0,
     Read      = 1,
+    Write     = 2,
+    Sample    = 3,
 }
 
-/// How one kernel parameter is bound.
-///
-/// A pointer parameter (`ptr(device, f32, read)`) names its memory space, element type and access.
-/// A scalar parameter has `space == MemSpace::Generic` and `elem` equal to its own type; each
-/// backend decides how it is passed (on AIR, a `constant T&` buffer).
+impl Access {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadWrite => "read_write",
+            Self::Read      => "read",
+            Self::Write     => "write",
+            Self::Sample    => "sample",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "read_write" => Some(Self::ReadWrite),
+            "read"       => Some(Self::Read),
+            "write"      => Some(Self::Write),
+            "sample"     => Some(Self::Sample),
+            _ => None,
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::ReadWrite),
+            1 => Some(Self::Read),
+            2 => Some(Self::Write),
+            3 => Some(Self::Sample),
+            _ => None,
+        }
+    }
+}
+
+/// Pipeline stage of a GPU shader entry function (`kernel`, `vertex`, `fragment`).
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum ShaderStage {
+    #[default]
+    Compute  = 0,
+    Vertex   = 1,
+    Fragment = 2,
+}
+
+impl ShaderStage {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Compute  => "kernel",
+            Self::Vertex   => "vertex",
+            Self::Fragment => "fragment",
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Compute),
+            1 => Some(Self::Vertex),
+            2 => Some(Self::Fragment),
+            _ => None,
+        }
+    }
+}
+
+/// Interpolation mode for a fragment stage input (`perspective`, `flat`, `no_perspective`).
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum InterpMode {
+    #[default]
+    Perspective   = 0,
+    Flat          = 1,
+    NoPerspective = 2,
+}
+
+impl InterpMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Perspective   => "perspective",
+            Self::Flat          => "flat",
+            Self::NoPerspective => "no_perspective",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "perspective"    => Some(Self::Perspective),
+            "flat"           => Some(Self::Flat),
+            "no_perspective" => Some(Self::NoPerspective),
+            _ => None,
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Perspective),
+            1 => Some(Self::Flat),
+            2 => Some(Self::NoPerspective),
+            _ => None,
+        }
+    }
+}
+
+/// Kind of a GPU kernel/shader parameter binding.
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash)]
+pub enum KernelParamKind {
+    #[default]
+    Scalar        = 0,
+    Buffer        = 1,
+    Texture2d     = 2,
+    Sampler       = 3,
+    VertexInput   = 4,
+    StagePosition = 5,
+    FragmentInput = 6,
+}
+
+impl KernelParamKind {
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Scalar),
+            1 => Some(Self::Buffer),
+            2 => Some(Self::Texture2d),
+            3 => Some(Self::Sampler),
+            4 => Some(Self::VertexInput),
+            5 => Some(Self::StagePosition),
+            6 => Some(Self::FragmentInput),
+            _ => None,
+        }
+    }
+}
+
+/// How one kernel or shader parameter is bound.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub struct KernelParam {
+    pub kind: KernelParamKind,
     pub space: MemSpace,
     pub elem: Type,
     pub access: Access,
+    /// Location index for `VertexInput` (`attr(loc, ty)`) and `FragmentInput` (`in(loc, ty, interp)`).
+    pub loc: u16,
+    /// Interpolation mode for `FragmentInput`.
+    pub interp: InterpMode,
 }
 
 impl KernelParam {
     /// A scalar parameter of type `ty`.
     #[inline]
     pub const fn scalar(ty: Type) -> Self {
-        Self { space: MemSpace::Generic, elem: ty, access: Access::Read }
+        Self { kind: KernelParamKind::Scalar, space: MemSpace::Generic, elem: ty, access: Access::Read, loc: 0, interp: InterpMode::Perspective }
     }
 
     /// A pointer parameter into `space`, to elements of `elem`.
     #[inline]
     pub const fn buffer(space: MemSpace, elem: Type, access: Access) -> Self {
-        Self { space, elem, access }
+        Self { kind: KernelParamKind::Buffer, space, elem, access, loc: 0, interp: InterpMode::Perspective }
+    }
+
+    /// A 2D texture parameter with channel type `elem` and access mode `access`.
+    #[inline]
+    pub const fn texture2d(elem: Type, access: Access) -> Self {
+        Self { kind: KernelParamKind::Texture2d, space: MemSpace::Device, elem, access, loc: 0, interp: InterpMode::Perspective }
+    }
+
+    /// A texture sampler parameter (`addrspace(2)` on AIR).
+    #[inline]
+    pub const fn sampler() -> Self {
+        Self { kind: KernelParamKind::Sampler, space: MemSpace::Const, elem: Type::Void, access: Access::Read, loc: 0, interp: InterpMode::Perspective }
+    }
+
+    /// A vertex shader attribute input (`attr(loc, ty)`).
+    #[inline]
+    pub const fn vertex_input(loc: u16, ty: Type) -> Self {
+        Self { kind: KernelParamKind::VertexInput, space: MemSpace::Generic, elem: ty, access: Access::Read, loc, interp: InterpMode::Perspective }
+    }
+
+    /// A fragment shader position input (`position`, type `v128` / `float4`).
+    #[inline]
+    pub const fn stage_position() -> Self {
+        Self { kind: KernelParamKind::StagePosition, space: MemSpace::Generic, elem: Type::V128, access: Access::Read, loc: 0, interp: InterpMode::NoPerspective }
+    }
+
+    /// A fragment shader stage input (`in(loc, ty, interp)`).
+    #[inline]
+    pub const fn fragment_input(loc: u16, ty: Type, interp: InterpMode) -> Self {
+        Self { kind: KernelParamKind::FragmentInput, space: MemSpace::Generic, elem: ty, access: Access::Read, loc, interp }
     }
 
     #[inline]
     pub const fn is_pointer(self) -> bool {
-        !matches!(self.space, MemSpace::Generic)
+        matches!(self.kind, KernelParamKind::Buffer | KernelParamKind::Texture2d | KernelParamKind::Sampler)
     }
 }
 
-/// Attributes of a GPU kernel (`kernel fn`).
+/// Kind of a vertex or fragment shader return value.
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub enum StageOutputKind {
+    /// Clip-space position (`air.position`).
+    Position     = 0,
+    /// Inter-stage vertex output (`air.vertex_output`, `"user(locnN)"`).
+    VertexOut    = 1,
+    /// Fragment color render target (`air.render_target`, color attachment `N`).
+    RenderTarget = 2,
+}
+
+impl StageOutputKind {
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Position),
+            1 => Some(Self::VertexOut),
+            2 => Some(Self::RenderTarget),
+            _ => None,
+        }
+    }
+}
+
+/// Output binding for a vertex or fragment shader return slot.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+pub struct StageOutput {
+    pub kind: StageOutputKind,
+    pub loc: u16,
+    pub ty: Type,
+}
+
+impl StageOutput {
+    pub const fn position() -> Self {
+        Self { kind: StageOutputKind::Position, loc: 0, ty: Type::V128 }
+    }
+
+    pub const fn vertex_out(loc: u16, ty: Type) -> Self {
+        Self { kind: StageOutputKind::VertexOut, loc, ty }
+    }
+
+    pub const fn render_target(loc: u16, ty: Type) -> Self {
+        Self { kind: StageOutputKind::RenderTarget, loc, ty }
+    }
+}
+
+/// Attributes of a GPU entry function (`kernel fn`, `vertex fn`, `fragment fn`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct KernelAttrs {
+    /// Pipeline stage (`Compute`, `Vertex`, or `Fragment`).
+    pub stage: ShaderStage,
     /// One entry per parameter, in order.
     pub params: Vec<KernelParam>,
+    /// Stage outputs (empty for compute kernels; one per return value for vertex/fragment).
+    pub outputs: Vec<StageOutput>,
     /// `threads(max=N)`: the largest workgroup the kernel is dispatched with, or `0`.
     pub max_threads: u32,
 }
@@ -283,6 +494,8 @@ pub struct SymAttrs {
     pub used: bool,
     /// GPU memory space (`space(group)`); `Generic` for ordinary data.
     pub space: MemSpace,
+    /// Optional Metal function constant specialization `(index, type)` (`fn_const(N, T)`).
+    pub fn_const: Option<(u32, Type)>,
 }
 
 /// Compact 8-byte source location (`@loc(file_id, line, col)`).

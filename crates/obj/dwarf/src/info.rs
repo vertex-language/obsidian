@@ -337,14 +337,14 @@ fn emit_debug_info_inner(art: &Artifact, version: u16) -> (Vec<u8>, Vec<u8>) {
             Type::Void => None,
             Type::I1 => Some(ty_i1),
             Type::I8 => Some(ty_i8),
-            Type::I16 => Some(ty_i16),
-            Type::I32 => Some(ty_i32),
-            Type::I64 => Some(ty_i64),
+            Type::I16 | Type::F16 | Type::Bf16 => Some(ty_i16),
+            Type::I32 | Type::V32 => Some(ty_i32),
+            Type::I64 | Type::V64 => Some(ty_i64),
             Type::I128 => Some(ty_i128),
             Type::F32 => Some(ty_f32),
             Type::F64 => Some(ty_f64),
             Type::V128 => Some(ty_v128),
-            Type::Ptr => Some(ty_ptr),
+            Type::Ptr | Type::Handle => Some(ty_ptr),
         }
     };
 

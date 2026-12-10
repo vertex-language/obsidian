@@ -1,0 +1,20 @@
+module @k09_softmax_subgroup
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @softmax(%in: ptr(device, f32, read), %out: ptr(device, f32)) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %i64 = i64.ext.u %i
+    %off = i64.mul %i64, %four
+    %pin = ptr.add %in, %off
+    %x = f32.load %pin
+    %mx = f32.gpu.reduce.max %x
+    %shifted = f32.sub %x, %mx
+    %e = f32.exp %shifted
+    %sum = f32.gpu.reduce.add %e
+    %prob = f32.div %e, %sum
+    %pout = ptr.add %out, %off
+    f32.store %pout, %prob
+    ret
+}

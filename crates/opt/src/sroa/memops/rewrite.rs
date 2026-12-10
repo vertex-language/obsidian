@@ -270,13 +270,13 @@ fn emit_fill_const(
     let bits: u64 = match ty {
         Type::I1 => u64::from(b != 0),
         Type::I8 => u64::from(b),
-        Type::I16 => u64::from(u16::from_le_bytes([b; 2])),
-        Type::I32 | Type::F32 => u64::from(u32::from_le_bytes([b; 4])),
-        Type::I64 | Type::F64 | Type::Ptr => u64::from_le_bytes([b; 8]),
-        Type::I128 | Type::V128 | Type::Void => 0,
+        Type::I16 | Type::F16 | Type::Bf16 => u64::from(u16::from_le_bytes([b; 2])),
+        Type::I32 | Type::F32 | Type::V32 => u64::from(u32::from_le_bytes([b; 4])),
+        Type::I64 | Type::F64 | Type::V64 | Type::Ptr => u64::from_le_bytes([b; 8]),
+        Type::I128 | Type::V128 | Type::Void | Type::Handle => 0,
     };
 
-    let node = if ty == Type::F32 {
+    let node = if matches!(ty, Type::F32 | Type::F16 | Type::Bf16) {
         InstNode {
             op: Opcode::Const,
             ty,

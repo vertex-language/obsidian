@@ -1,190 +1,59 @@
-//! Human-readable `.obs` text formatter (`core::fmt::Display` for [`Function`] and [`Module`]).
+//! Per-instruction `.obs` text formatting (`Function::fmt_inst`).
 
 use core::fmt::{self, Write};
 use crate::func::Function;
 use crate::meta::BranchHint;
 use crate::module::Module;
-use crate::node::{Sym, Value};
+use crate::node::{InstNode, Sym, Value};
 use crate::opcode::{IntCC, LoadExtKind, Opcode, TrapReason};
 use crate::types::Type;
 
-fn fmt_return_types(f: &mut fmt::Formatter<'_>, returns: &[Type]) -> fmt::Result {
-    match returns.len() {
-        0 => Ok(()),
-        1 => write!(f, " -> {}", returns[0].as_str()),
-        _ => {
-            f.write_str(" -> (")?;
-            for (i, ty) in returns.iter().enumerate() {
-                if i > 0 {
-                    f.write_str(", ")?;
-                }
-                f.write_str(ty.as_str())?;
-            }
-            f.write_char(')')
-        }
-    }
-}
-
-fn fmt_escaped_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
-    for ch in s.chars() {
-        match ch {
-            '\\' => f.write_str("\\\\")?,
-            '"' => f.write_str("\\\"")?,
-            '\n' => f.write_str("\\n")?,
-            '\t' => f.write_str("\\t")?,
-            '\r' => f.write_str("\\r")?,
-            c => f.write_char(c)?,
-        }
-    }
-    Ok(())
-}
-
-fn fmt_asm_reg(f: &mut fmt::Formatter<'_>, reg: &crate::node::AsmRegSpec) -> fmt::Result {
-    match reg {
-        crate::node::AsmRegSpec::Reg => f.write_str("reg"),
-        crate::node::AsmRegSpec::VecReg => f.write_str("vreg"),
-        crate::node::AsmRegSpec::Explicit(name) => write!(f, "\"{name}\""),
-    }
-}
-
-fn fmt_mem_order(raw: u8) -> &'static str {
-    match raw {
-        0 => "relaxed",
-        1 => "acquire",
-        2 => "release",
-        3 => "acqrel",
-        _ => "seqcst",
-    }
-}
-
-fn fmt_atomic_rmw_op(raw: u8) -> &'static str {
-    match raw {
-        0 => "add",
-        1 => "sub",
-        2 => "and",
-        3 => "or",
-        4 => "xor",
-        5 => "nand",
-        6 => "xchg",
-        7 => "max_s",
-        8 => "min_s",
-        9 => "max_u",
-        _ => "min_u",
-    }
-}
-
-fn fmt_block_args(f: &mut fmt::Formatter<'_>, args: &[Value]) -> fmt::Result {
-    if args.is_empty() {
-        return Ok(());
-    }
-    f.write_char('(')?;
-    for (i, v) in args.iter().enumerate() {
-        if i > 0 {
-            f.write_str(", ")?;
-        }
-        write!(f, "%v{}", v.0)?;
-    }
-    f.write_char(')')
-}
+use super::{
+    fmt_asm_reg, fmt_atomic_rmw_op, fmt_block_args, fmt_escaped_str, fmt_mem_order,
+    fmt_return_types,
+};
 
 impl Function {
-    /// Formats this function into `.obs` text, optionally resolving `@symbol` names via `module`.
-    pub fn fmt_with_module(&self, f: &mut fmt::Formatter<'_>, module: Option<&Module>) -> fmt::Result {
-        f.write_str(self.linkage.as_str())?;
-        if let Some(vis) = self.attrs.visibility.as_obs_str() {
-            write!(f, " {vis}")?;
-        }
-        if let Some(cc) = self.call_conv.as_obs_str() {
-            write!(f, " {cc}")?;
-        }
-        if let Some(inl) = self.attrs.inline.as_obs_str() {
-            write!(f, " {inl}")?;
-        }
-        if let Some(opt_s) = self.attrs.opt.as_obs_str() {
-            write!(f, " {opt_s}")?;
-        }
-        if self.attrs.cold {
-            f.write_str(" cold")?;
-        }
-        if self.attrs.noreturn {
-            f.write_str(" noreturn")?;
-        }
-        if self.attrs.no_prologue {
-            f.write_str(" no_prologue")?;
-        }
-        if self.attrs.align > 0 {
-            write!(f, " align({})", self.attrs.align)?;
-        }
-        if let Some(k) = &self.attrs.kernel {
-            f.write_str(" kernel")?;
-            if k.max_threads > 0 {
-                write!(f, " max_threads({})", k.max_threads)?;
-            }
-        }
-        write!(f, " fn @{}(", self.name)?;
-        let entry_params = &self.blocks[0].params;
-        for (i, (&val, &ty)) in entry_params.iter().zip(self.param_types.iter()).enumerate() {
-            if i > 0 {
-                f.write_str(", ")?;
-            }
-            let binding = self.attrs.kernel.as_ref().and_then(|k| k.params.get(i)).filter(|p| p.is_pointer());
-            if let Some(p) = binding {
-                write!(f, "%v{}: ptr({}, {}", val.0, p.space.as_str(), p.elem.as_str())?;
-                if p.access == crate::meta::Access::Read {
-                    f.write_str(", read")?;
-                }
-                f.write_char(')')?;
-            } else {
-                write!(f, "%v{}: {}", val.0, ty.as_str())?;
-            }
-        }
-        f.write_char(')')?;
-        fmt_return_types(f, &self.return_types)?;
-        f.write_str(" {\n")?;
-
-        for (b_idx, block) in self.blocks.iter().enumerate() {
-            if b_idx > 0 {
-                f.write_char('\n')?;
-            }
-            f.write_str(&block.name)?;
-            if b_idx > 0 && !block.params.is_empty() {
-                f.write_char('(')?;
-                for (i, &p) in block.params.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(", ")?;
-                    }
-                    let ty = self.insts[p.index()].ty;
-                    write!(f, "%v{}: {}", p.0, ty.as_str())?;
-                }
-                f.write_char(')')?;
-            }
-            f.write_str(":\n")?;
-
-            for &inst_val in &block.insts {
-                let node = self.insts[inst_val.index()];
-                if node.op == Opcode::Tombstone || node.op == Opcode::ResultProj {
-                    continue;
-                }
-                f.write_str("    ")?;
-
-                // Left-hand side assignment (`%vN = ` or `%vN, %vM, ... = `):
-                if node.ty != Type::Void && !matches!(node.op, Opcode::Store | Opcode::AtomicStore) {
-                    if node.has_second_result() {
-                        write!(f, "%v{}", inst_val.0)?;
-                        for extra in self.extra_result_values(inst_val) {
-                            write!(f, ", %v{}", extra.0)?;
-                        }
-                        f.write_str(" = ")?;
-                    } else {
-                        write!(f, "%v{} = ", inst_val.0)?;
-                    }
-                }
-
+    pub(super) fn fmt_inst(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        module: Option<&Module>,
+        inst_val: Value,
+        node: &InstNode,
+    ) -> fmt::Result {
                 match node.op {
                     Opcode::Const => {
                         if node.ty == Type::I128 {
                             let bits = self.const_bits_i128(inst_val).unwrap_or(0);
                             write!(f, "i128.const {}", bits as i128)?;
+                        } else if node.ty.is_float() {
+                            // Finite values print as decimal literals that parse back to the
+                            // same bits; infinities and NaNs print as their bit pattern.
+                            let bits = self.const_bits(inst_val).unwrap_or(0);
+                            let ty = node.ty.as_str();
+                            let (finite, value) = match node.ty {
+                                Type::F16 => {
+                                    let v = crate::types::f16_bits_to_f32(bits as u16);
+                                    (v.is_finite(), alloc::format!("{v:?}"))
+                                }
+                                Type::Bf16 => {
+                                    let v = crate::types::bf16_bits_to_f32(bits as u16);
+                                    (v.is_finite(), alloc::format!("{v:?}"))
+                                }
+                                Type::F32 => {
+                                    let v = f32::from_bits(bits as u32);
+                                    (v.is_finite(), alloc::format!("{v:?}"))
+                                }
+                                _ => {
+                                    let v = f64::from_bits(bits);
+                                    (v.is_finite(), alloc::format!("{v:?}"))
+                                }
+                            };
+                            if finite {
+                                write!(f, "{ty}.const {value}")?;
+                            } else {
+                                write!(f, "{ty}.const 0x{bits:x}")?;
+                            }
                         } else {
                             let bits = self.const_bits(inst_val).unwrap_or(0);
                             write!(f, "{}.const {}", node.ty.as_str(), bits as i64)?;
@@ -235,6 +104,88 @@ impl Function {
                             )?;
                         }
                     }
+                    Opcode::V128Splat
+                    | Opcode::V128ExtractLane
+                    | Opcode::V128ReplaceLane
+                    | Opcode::V128Add
+                    | Opcode::V128Sub
+                    | Opcode::V128Mul
+                    | Opcode::V128Fma
+                    | Opcode::V128Bitselect
+                    | Opcode::V128Bitmask
+                    | Opcode::V128ReduceAdd
+                    | Opcode::V128ReduceMin
+                    | Opcode::V128ReduceMax
+                    | Opcode::V128Swizzle
+                    | Opcode::V128Shuffle => {
+                        let lane_opt = crate::types::SimdLane::from_raw(node.subop & 0x7f);
+                        let lane = lane_opt.map_or("?", crate::types::SimdLane::as_str);
+                        let is_float = lane_opt.is_some_and(crate::types::SimdLane::is_float);
+                        let vty = match node.op {
+                            Opcode::V128Bitselect | Opcode::V128Swizzle | Opcode::V128Shuffle => node.ty.as_str(),
+                            _ => lane_opt.map_or("v128", |l| l.vec_type().as_str()),
+                        };
+                        let (a, b) = (node.args[0], node.args[1]);
+                        let c = node.aux16 as u16;
+                        match node.op {
+                            Opcode::V128Splat | Opcode::V128Bitmask | Opcode::V128ReduceAdd => {
+                                write!(f, "{vty}.{}.{lane} %v{a}", node.op.op_name())?;
+                            }
+                            Opcode::V128ReduceMin | Opcode::V128ReduceMax => {
+                                let sign = match (is_float, node.subop & 0x80 != 0) {
+                                    (true, _) => "",
+                                    (false, true) => ".s",
+                                    (false, false) => ".u",
+                                };
+                                write!(f, "{vty}.{}.{lane}{sign} %v{a}", node.op.op_name())?;
+                            }
+                            Opcode::V128ExtractLane => write!(f, "{vty}.extract_lane.{lane} %v{a}, {c}")?,
+                            Opcode::V128ReplaceLane => write!(f, "{vty}.replace_lane.{lane} %v{a}, %v{b}, {c}")?,
+                            Opcode::V128Fma => write!(f, "{vty}.fma.{lane} %v{a}, %v{b}, %v{c}")?,
+                            Opcode::V128Bitselect => write!(f, "{vty}.bitselect %v{c}, %v{a}, %v{b}")?,
+                            Opcode::V128Swizzle => write!(f, "{vty}.swizzle %v{a}, %v{b}")?,
+                            Opcode::V128Shuffle => {
+                                let at = c as usize;
+                                let lo = self.const_pool.get(at).copied().unwrap_or(0).to_le_bytes();
+                                let hi = self.const_pool.get(at + 1).copied().unwrap_or(0).to_le_bytes();
+                                let n = match node.ty {
+                                    Type::V32 => 4,
+                                    Type::V64 => 8,
+                                    _ => 16,
+                                };
+                                write!(f, "{vty}.shuffle %v{a}, %v{b}, [")?;
+                                for (i, byte) in lo.iter().chain(&hi).take(n).enumerate() {
+                                    if i > 0 {
+                                        f.write_str(", ")?;
+                                    }
+                                    write!(f, "{byte}")?;
+                                }
+                                f.write_str("]")?;
+                            }
+                            _ => write!(f, "{vty}.{}.{lane} %v{a}, %v{b}", node.op.op_name())?,
+                        }
+                    }
+                    Opcode::AddCarry | Opcode::SubBorrow | Opcode::Fshl | Opcode::Fshr => {
+                        write!(
+                            f,
+                            "{}.{} %v{}, %v{}, %v{}",
+                            node.ty.as_str(),
+                            node.op.op_name(),
+                            node.args[0],
+                            node.args[1],
+                            node.aux16 as u16
+                        )?;
+                    }
+                    Opcode::FFma => {
+                        write!(
+                            f,
+                            "{}.fma %v{}, %v{}, %v{}",
+                            node.ty.as_str(),
+                            node.args[0],
+                            node.args[1],
+                            node.aux16 as u16
+                        )?;
+                    }
                     Opcode::Select => {
                         write!(
                             f,
@@ -249,6 +200,9 @@ impl Function {
                         write!(f, "{}.load %v{}", node.ty.as_str(), node.args[0])?;
                         if node.aux16 != 0 {
                             write!(f, ", offset={}", node.aux16)?;
+                        }
+                        if let Some(a) = node.explicit_align() {
+                            write!(f, ", align={a}")?;
                         }
                     }
                     Opcode::LoadExt => {
@@ -270,6 +224,9 @@ impl Function {
                         if node.aux16 != 0 {
                             write!(f, ", offset={}", node.aux16)?;
                         }
+                        if let Some(a) = node.explicit_align() {
+                            write!(f, ", align={a}")?;
+                        }
                     }
                     Opcode::Store => {
                         let val_ty = self.insts[node.args[1] as usize].ty;
@@ -282,6 +239,9 @@ impl Function {
                         )?;
                         if node.aux16 != 0 {
                             write!(f, ", offset={}", node.aux16)?;
+                        }
+                        if let Some(a) = node.explicit_align() {
+                            write!(f, ", align={a}")?;
                         }
                     }
                     Opcode::AtomicLoad => {
@@ -340,7 +300,7 @@ impl Function {
                         } else {
                             write!(f, "gpu.{name}")?;
                         }
-                        if op == Some(crate::opcode::GpuOp::Barrier) {
+                        if op.is_some_and(crate::opcode::GpuOp::is_barrier) {
                             let mut sep = " ";
                             if node.args[0] & crate::opcode::GpuOp::MEM_DEVICE != 0 {
                                 write!(f, "{sep}device")?;
@@ -362,6 +322,15 @@ impl Function {
                             write!(f, "{}%v{}", if i == 0 { " " } else { ", " }, node.args[i])?;
                         }
                     }
+                    Opcode::TargetIntrinsic => {
+                        let id = node.aux16 as u16;
+                        let name = crate::intrinsics::lookup_by_id(id).map_or("intrinsic.invalid", |d| d.name);
+                        f.write_str(name)?;
+                        let args = &self.value_lists[node.args[0] as usize];
+                        for (i, a) in args.iter().enumerate() {
+                            write!(f, "{}%v{}", if i == 0 { " " } else { ", " }, a.0)?;
+                        }
+                    }
                     Opcode::Call => {
                         let sym = Sym(node.args[0]);
                         let args = &self.value_lists[node.args[1] as usize];
@@ -378,6 +347,24 @@ impl Function {
                             }
                             fmt_return_types(f, &rts)?;
                         }
+                    }
+                    Opcode::MemPrefetch => write!(f, "mem.prefetch %v{}", node.args[0])?,
+                    Opcode::FrameAddr => f.write_str("frame.addr")?,
+                    Opcode::ReturnAddr => f.write_str("frame.return_addr")?,
+                    Opcode::StackAllocDyn => write!(f, "stack.alloc_dyn %v{}, align={}", node.args[0], node.args[1])?,
+                    Opcode::SpinHint => f.write_str("cpu.spin_hint")?,
+                    Opcode::TailCall => {
+                        let sym = Sym(node.args[0]);
+                        if let Some(m) = module {
+                            write!(f, "tailcall @{}", m.symbol_name(sym))?;
+                        } else {
+                            write!(f, "tailcall @sym{}", sym.0)?;
+                        }
+                        fmt_block_args(f, &self.value_lists[node.args[1] as usize])?;
+                    }
+                    Opcode::TailCallIndirect => {
+                        write!(f, "tailcall.indirect %v{}", node.args[0])?;
+                        fmt_block_args(f, &self.value_lists[node.args[1] as usize])?;
                     }
                     Opcode::CallIndirect => {
                         let args = &self.value_lists[node.args[1] as usize];
@@ -596,128 +583,6 @@ impl Function {
                         }
                     }
                 }
-                f.write_char('\n')?;
-            }
-        }
-        f.write_str("}\n")
-    }
-}
-
-impl fmt::Display for Function {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.fmt_with_module(f, None)
-    }
-}
-
-impl fmt::Display for Module {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "module @{}", self.name)?;
-        write!(
-            f,
-            "target arch={}, os={}, abi={}",
-            self.target.arch.as_str(),
-            self.target.os.as_str(),
-            self.target.abi.as_str()
-        )?;
-        if self.target.tls_model == crate::target::TlsModel::Emulated {
-            f.write_str(", tls=emulated")?;
-        }
-        if self.target.gpu != 0 && self.target.arch == crate::target::Arch::NvPtx64 {
-            write!(f, ", gpu=sm_{}", self.target.gpu)?;
-            if self.target.os_version != (0, 0) {
-                write!(f, ", ptx={}.{}", self.target.os_version.0, self.target.os_version.1)?;
-            }
-        } else if self.target.os_version != (0, 0) {
-            write!(f, ", os_version={}.{}", self.target.os_version.0, self.target.os_version.1)?;
-        }
-        f.write_char('\n')?;
-
-        if !self.consts.is_empty() || !self.globals.is_empty() || !self.tls_vars.is_empty() || !self.extern_fns.is_empty() {
-            f.write_char('\n')?;
-        }
-
-        for g in &self.global_asm {
-            f.write_str("global_asm \"")?;
-            fmt_escaped_str(f, g)?;
-            f.write_str("\"\n")?;
-        }
-        for c in &self.consts {
-            writeln!(
-                f,
-                "const @{}: [{} x i8], align={}",
-                c.name,
-                c.bytes.len(),
-                c.attrs.align
-            )?;
-        }
-        for g in &self.globals {
-            if g.attrs.space != crate::meta::MemSpace::Generic {
-                writeln!(
-                    f,
-                    "global @{}: [{} x i8], align={}, space({})",
-                    g.name,
-                    g.bytes.len(),
-                    g.attrs.align,
-                    g.attrs.space.as_str()
-                )?;
-                continue;
-            }
-            writeln!(
-                f,
-                "global @{}: {} = {}, align={}",
-                g.name,
-                g.ty.as_str(),
-                g.init_bits as i64,
-                g.attrs.align
-            )?;
-        }
-        for t in &self.tls_vars {
-            if t.ty == Type::I8 && !t.bytes.is_empty() {
-                writeln!(
-                    f,
-                    "tls @{}: [{} x i8], align={}",
-                    t.name,
-                    t.bytes.len(),
-                    t.attrs.align
-                )?;
-            } else {
-                writeln!(
-                    f,
-                    "tls @{}: {} = {}, align={}",
-                    t.name,
-                    t.ty.as_str(),
-                    t.init_bits as i64,
-                    t.attrs.align
-                )?;
-            }
-        }
-        for ext in &self.extern_fns {
-            f.write_str("extern")?;
-            if let Some(cc) = ext.call_conv.as_obs_str() {
-                write!(f, " {cc}")?;
-            }
-            write!(f, " fn @{}(", ext.name)?;
-            for (i, ty) in ext.params.iter().enumerate() {
-                if i > 0 {
-                    f.write_str(", ")?;
-                }
-                write!(f, "%p{i}: {}", ty.as_str())?;
-            }
-            if ext.is_variadic {
-                if !ext.params.is_empty() {
-                    f.write_str(", ")?;
-                }
-                f.write_str("...")?;
-            }
-            f.write_char(')')?;
-            fmt_return_types(f, &ext.returns)?;
-            f.write_char('\n')?;
-        }
-
-        for func in &self.functions {
-            f.write_char('\n')?;
-            func.fmt_with_module(f, Some(self))?;
-        }
         Ok(())
     }
 }

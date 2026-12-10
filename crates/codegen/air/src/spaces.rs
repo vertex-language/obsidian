@@ -60,11 +60,10 @@ pub fn infer(m: &Module, reach: &Reach) -> Result<Spaces, AirError> {
 pub fn sym_space(m: &Module, sym: Sym) -> Result<u32, String> {
     let name = &m.symbols[sym.index()].0;
     match obsidian_gpu::sym_space(m, sym) {
-        SymSpace::Data(MemSpace::Device) => Err(format!(
-            "@{name} is a mutable global; AIR code can reach only `space(group)` globals and constants"
-        )),
+        // Mutable non-group globals live in per-thread private memory (`addrspace(0)`).
+        SymSpace::Data(MemSpace::Device) => Ok(THREAD),
         SymSpace::Data(s) => Ok(air_space(s)),
-        SymSpace::Function => Err(format!("@{name} is a function; AIR has no function pointers")),
+        SymSpace::Function => Ok(THREAD),
         SymSpace::Tls => Err(format!("@{name} is thread-local; GPU code has no TLS")),
     }
 }

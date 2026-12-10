@@ -57,13 +57,13 @@ impl Fx<'_, '_> {
         use GpuOp as G;
         let r = self.reg(Rc::B32);
         let s = match (op, t) {
-            (G::ReduceAdd | G::ScanInclAdd | G::ScanExclAdd, Type::F32) => format!("add.rn.f32 {r}, {a}, {b}"),
-            (G::ReduceAdd | G::ScanInclAdd | G::ScanExclAdd, _) => format!("add.s32 {r}, {a}, {b}"),
-            (G::ReduceMin, _) => format!("min.f32 {r}, {a}, {b}"),
-            (G::ReduceMax, _) => format!("max.f32 {r}, {a}, {b}"),
-            (G::ReduceMinS, _) => format!("min.s32 {r}, {a}, {b}"),
-            (G::ReduceMinU, _) => format!("min.u32 {r}, {a}, {b}"),
-            (G::ReduceMaxS, _) => format!("max.s32 {r}, {a}, {b}"),
+            (G::ReduceAdd | G::QuadReduceAdd | G::ScanInclAdd | G::ScanExclAdd, Type::F32) => format!("add.rn.f32 {r}, {a}, {b}"),
+            (G::ReduceAdd | G::QuadReduceAdd | G::ScanInclAdd | G::ScanExclAdd, _) => format!("add.s32 {r}, {a}, {b}"),
+            (G::ReduceMin | G::QuadReduceMin, _) => format!("min.f32 {r}, {a}, {b}"),
+            (G::ReduceMax | G::QuadReduceMax, _) => format!("max.f32 {r}, {a}, {b}"),
+            (G::ReduceMinS | G::QuadReduceMinS, _) => format!("min.s32 {r}, {a}, {b}"),
+            (G::ReduceMinU | G::QuadReduceMinU, _) => format!("min.u32 {r}, {a}, {b}"),
+            (G::ReduceMaxS | G::QuadReduceMaxS, _) => format!("max.s32 {r}, {a}, {b}"),
             _ => format!("max.u32 {r}, {a}, {b}"),
         };
         self.op(s);
@@ -125,6 +125,77 @@ impl Fx<'_, '_> {
                 self.op(format!("add.s32 {n}, {n}, 31"));
                 let r = self.defnew(v)?;
                 self.op(format!("shr.u32 {r}, {n}, 5"));
+            }
+            G::GridSizeX | G::GridSizeY | G::GridSizeZ => {
+                let c = comp(base(G::GridSizeX));
+                let (t, g) = (self.special(&format!("%ntid.{c}")), self.special(&format!("%nctaid.{c}")));
+                let r = self.defnew(v)?;
+                self.op(format!("mul.lo.s32 {r}, {t}, {g}"));
+            }
+            G::QuadLaneId => {
+                let l = self.special("%laneid");
+                let r = self.defnew(v)?;
+                self.op(format!("and.b32 {r}, {l}, 3"));
+            }
+            G::SubgroupBarrier => {
+                let m = self.active_mask();
+                self.op(format!("bar.warp.sync {m}"));
+            }
+            G::QuadShuffle | G::QuadShuffleXor | G::QuadShuffleUp | G::QuadShuffleDown | G::QuadBroadcast => {
+                // Width-4 sub-warp shuffle: c = ((32 - 4) << 8) | clamp = 0x1c00 | clamp.
+                let x = self.val(a0)?;
+                let lane = self.val(ir::Value(node.args[1]))?;
+                let m = self.active_mask();
+                let (mode, c) = match op {
+                    G::QuadShuffleXor => ("bfly", 0x1c03),
+                    G::QuadShuffleUp => ("up", 0x1c00),
+                    G::QuadShuffleDown => ("down", 0x1c03),
+                    _ => ("idx", 0x1c03),
+                };
+                let r = self.defnew(v)?;
+                self.op(format!("shfl.sync.{mode}.b32 {r}, {x}, {lane}, {c}, {m}"));
+            }
+            G::QuadBallot | G::QuadAny | G::QuadAll => {
+                let p = self.val(a0)?;
+                let m = self.active_mask();
+                let b = self.reg(Rc::B32);
+                self.op(format!("vote.sync.ballot.b32 {b}, {p}, {m}"));
+                let lane = self.special("%laneid");
+                let shift = self.reg(Rc::B32);
+                self.op(format!("and.b32 {shift}, {lane}, -4"));
+                let q = self.reg(Rc::B32);
+                self.op(format!("shr.b32 {q}, {b}, {shift}"));
+                self.op(format!("and.b32 {q}, {q}, 15"));
+                let r = self.defnew(v)?;
+                match op {
+                    G::QuadBallot => self.op(format!("cvt.u64.u32 {r}, {q}")),
+                    G::QuadAny => self.op(format!("setp.ne.b32 {r}, {q}, 0")),
+                    _ => {
+                        let am = self.reg(Rc::B32);
+                        self.op(format!("shr.b32 {am}, {m}, {shift}"));
+                        self.op(format!("and.b32 {am}, {am}, 15"));
+                        self.op(format!("setp.eq.b32 {r}, {q}, {am}"));
+                    }
+                }
+            }
+            G::QuadReduceAdd
+            | G::QuadReduceMin
+            | G::QuadReduceMax
+            | G::QuadReduceMinS
+            | G::QuadReduceMinU
+            | G::QuadReduceMaxS
+            | G::QuadReduceMaxU => {
+                let x = self.val(a0)?;
+                let t = node.ty;
+                let m = self.active_mask();
+                let mut acc = x;
+                for k in [2, 1] {
+                    let y = self.reg(Rc::B32);
+                    self.op(format!("shfl.sync.bfly.b32 {y}, {acc}, {k}, 7171, {m}"));
+                    acc = self.combine(op, t, acc, y);
+                }
+                let r = self.defnew(v)?;
+                self.mov(r, acc);
             }
             G::Barrier => {
                 // bar.sync orders shared and global memory among the CTA's threads.
@@ -195,6 +266,9 @@ impl Fx<'_, '_> {
                 let m = self.active_mask();
                 let r = self.defnew(v)?;
                 self.scan(op, node.ty, x, m, r);
+            }
+            G::VertexId | G::InstanceId => {
+                return Err(self.err(format!("gpu.{} is a graphics shader query, not supported on PTX", op.as_str())));
             }
         }
         Ok(())

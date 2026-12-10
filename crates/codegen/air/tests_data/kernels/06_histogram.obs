@@ -1,0 +1,27 @@
+module @k06_histogram
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @histogram(%data: ptr(device, i32, read), %bins: ptr(device, i32), %n: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %ok = i32.cmp.ult %i, %n
+    br_if %ok, work, done
+
+work:
+    %four = i64.const 4
+    %i64 = i64.ext.u %i
+    %off = i64.mul %i64, %four
+    %pd = ptr.add %data, %off
+    %v = i32.load %pd
+    %mask = i32.const 7
+    %bucket = i32.and %v, %mask
+    %b64 = i64.ext.u %bucket
+    %boff = i64.mul %b64, %four
+    %pb = ptr.add %bins, %boff
+    %one = i32.const 1
+    %old = i32.atomic.rmw.add.relaxed %pb, %one
+    br done
+
+done:
+    ret
+}

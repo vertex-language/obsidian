@@ -1,0 +1,24 @@
+module @k02_saxpy
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @saxpy(%x: ptr(device, f32, read), %y: ptr(device, f32), %alpha: f32, %n: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %ok = i32.cmp.ult %i, %n
+    br_if %ok, work, done
+
+work:
+    %i64 = i64.ext.u %i
+    %four = i64.const 4
+    %off = i64.mul %i64, %four
+    %px = ptr.add %x, %off
+    %py = ptr.add %y, %off
+    %vx = f32.load %px
+    %vy = f32.load %py
+    %res = f32.fma %alpha, %vx, %vy
+    f32.store %py, %res
+    br done
+
+done:
+    ret
+}

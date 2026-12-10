@@ -1,0 +1,215 @@
+//! Target specification and GPU triple parsers (`air64-*`, `nvptx64-*`, `target arch=...`).
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use crate::target::{Abi, Arch, ObjFormat, Os, Target, TlsModel};
+use super::ParseError;
+
+pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
+    let trimmed = rest.trim().trim_matches('"');
+    if !trimmed.contains('=') {
+        return match trimmed {
+            "x86_64-linux" | "x86_64-unknown-linux-gnu" => Ok(Target::x86_64_linux()),
+            "x86_64-macos" | "x86_64-apple-darwin" => Ok(Target::x86_64_macos()),
+            "x86_64-windows" | "x86_64-pc-windows-msvc" => Ok(Target::x86_64_windows()),
+            "aarch64-linux" | "aarch64-unknown-linux-gnu" => Ok(Target::aarch64_linux()),
+            "aarch64-macos" | "aarch64-apple-darwin" | "arm64-macos" | "arm64-apple-darwin" => {
+                Ok(Target::aarch64_macos())
+            }
+            "aarch64-windows" | "aarch64-pc-windows-msvc" => Ok(Target::aarch64_windows()),
+            "aarch64-android" | "aarch64-linux-android" => Ok(Target::aarch64_android()),
+            "x86_64-android" | "x86_64-linux-android" => Ok(Target::x86_64_android()),
+            t if t.starts_with("nvptx64") => parse_nvptx_triple(t)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
+            t if t.starts_with("air64") => parse_air_triple(t)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
+            _ => Err(ParseError::new(
+                ln,
+                format!("unknown target triple `{trimmed}`"),
+            )),
+        };
+    }
+
+    let mut arch = Arch::X86_64;
+    let mut os = Os::Linux;
+    let mut abi = Abi::SysV64;
+    let mut feat_spec: Option<String> = None;
+    let mut tls_model_override: Option<TlsModel> = None;
+    let mut os_version = (0u8, 0u8);
+    let mut gpu = 0u16;
+    for part in split_target_kvs(rest) {
+        let kv = part.trim();
+        if let Some((k, v)) = kv.split_once('=') {
+            let v = v.trim().trim_matches('"');
+            match k.trim() {
+                "arch" => {
+                    arch = match v {
+                        "x86_64" => Arch::X86_64,
+                        "x86_32" => Arch::X86_32,
+                        "aarch64" => Arch::AArch64,
+                        "systemz" => Arch::SystemZ,
+                        "m68k" => Arch::M68k,
+                        "riscv64" => Arch::Riscv64,
+                        "wasm32" => Arch::Wasm32,
+                        "wasm64" => Arch::Wasm64,
+                        "air64" => Arch::Air64,
+                        "nvptx64" => Arch::NvPtx64,
+                        _ => return Err(ParseError::new(ln, format!("unknown arch `{v}`"))),
+                    };
+                }
+                "os" => {
+                    os = match v {
+                        "linux" => Os::Linux,
+                        "macos" => Os::MacOs,
+                        "windows" => Os::Windows,
+                        "freebsd" => Os::FreeBsd,
+                        "ios" => Os::Ios,
+                        "visionos" | "xros" => Os::VisionOs,
+                        "android" => Os::Android,
+                        "wasi" => Os::Wasi,
+                        "cuda" => Os::Cuda,
+                        "none" | "bare" => Os::None,
+                        _ => return Err(ParseError::new(ln, format!("unknown os `{v}`"))),
+                    };
+                }
+                "abi" => {
+                    abi = match v {
+                        "none" => Abi::None,
+                        "sysv64" => Abi::SysV64,
+                        "darwin" | "darwin_arm64" => Abi::Darwin,
+                        "msvc" | "win64" => Abi::Msvc,
+                        "gnu" | "aapcs64" | "s390x" => Abi::Gnu,
+                        "musl" => Abi::Musl,
+                        "eabi" | "m68k" => Abi::Eabi,
+                        _ => return Err(ParseError::new(ln, format!("unknown abi `{v}`"))),
+                    };
+                }
+                "features" => {
+                    feat_spec = Some(v.to_string());
+                }
+                "gpu" => {
+                    gpu = parse_sm(v).ok_or_else(|| ParseError::new(ln, format!("invalid gpu `{v}` (expected sm_NN)")))?;
+                }
+                "os_version" | "ptx" => {
+                    os_version = parse_os_version(v)
+                        .ok_or_else(|| ParseError::new(ln, format!("invalid os_version `{v}`")))?;
+                }
+                "tls" => {
+                    tls_model_override = Some(match v {
+                        "native" => TlsModel::Native,
+                        "emulated" => TlsModel::Emulated,
+                        _ => return Err(ParseError::new(ln, format!("unknown tls model `{v}`"))),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    let obj_format = match os {
+        _ if arch == Arch::Air64 => ObjFormat::MetalLib,
+        _ if arch == Arch::NvPtx64 => ObjFormat::Ptx,
+        Os::MacOs | Os::Ios => ObjFormat::MachO,
+        Os::Windows => ObjFormat::Coff,
+        Os::Wasi => ObjFormat::Wasm,
+        _ => ObjFormat::Elf,
+    };
+    let mut target =
+        Target::new(arch, os, abi, obj_format).with_os_version(os_version.0, os_version.1).with_gpu(gpu);
+    if arch == Arch::NvPtx64 && gpu == 0 {
+        target = target.with_gpu(DEFAULT_SM);
+    }
+    if let Some(tm) = tls_model_override {
+        target = target.with_tls_model(tm);
+    }
+    if let Some(ref fs) = feat_spec {
+        if !target.apply_feature_flags(fs) {
+            return Err(ParseError::new(ln, format!("unknown target feature(s) `{fs}`")));
+        }
+    }
+    Ok(target)
+}
+
+/// `MAJOR[.MINOR[.PATCH]]` -> `(major, minor)`.
+fn parse_os_version(s: &str) -> Option<(u8, u8)> {
+    let mut it = s.split('.');
+    let major = it.next()?.parse::<u8>().ok()?;
+    let minor = match it.next() {
+        Some(m) => m.parse::<u8>().ok()?,
+        None => 0,
+    };
+    Some((major, minor))
+}
+
+/// The SM `nvptx64` targets get when none is named.
+pub const DEFAULT_SM: u16 = 75;
+
+/// `sm_75`, `sm75` or `75` -> 75.
+fn parse_sm(s: &str) -> Option<u16> {
+    let n = s.strip_prefix("sm_").or_else(|| s.strip_prefix("sm")).unwrap_or(s);
+    let n = n.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    n.parse::<u16>().ok().filter(|&v| v >= 10)
+}
+
+/// Parses an NVIDIA target: `nvptx64`, `nvptx64-nvidia-cuda`, `nvptx64-sm80`,
+/// `nvptx64-sm_80`, `nvptx64-sm80-ptx8.0`.
+pub fn parse_nvptx_triple(t: &str) -> Option<Target> {
+    let rest = t.strip_prefix("nvptx64")?;
+    let rest = rest.strip_prefix("-nvidia-cuda").unwrap_or(rest);
+    let mut sm = DEFAULT_SM;
+    let mut ptx = (0u8, 0u8);
+    for part in rest.split('-').filter(|p| !p.is_empty()) {
+        if let Some(v) = part.strip_prefix("ptx") {
+            ptx = parse_os_version(v)?;
+        } else if part.starts_with("sm") {
+            sm = parse_sm(part)?;
+        } else {
+            return None;
+        }
+    }
+    Some(Target::nvptx64_cuda(sm, ptx))
+}
+
+/// `air64-macos13`, `air64-ios17`, `air64-visionos2`, `air64-xros1`, `air64-apple-macosx13.0.0`, etc.
+pub fn parse_air_triple(t: &str) -> Option<Target> {
+    let rest = t.strip_prefix("air64")?;
+    let rest = match rest.strip_prefix("_v") {
+        Some(r) => &r[r.find('-')?..],
+        None => rest,
+    };
+    let rest = rest.strip_prefix('-')?;
+    let rest = rest.strip_prefix("apple-").unwrap_or(rest);
+    if let Some(ver) = rest.strip_prefix("macosx").or_else(|| rest.strip_prefix("macos")) {
+        let (major, minor) = parse_os_version(ver)?;
+        return Some(Target::air64_macos(major, minor));
+    }
+    if let Some(ver) = rest.strip_prefix("ios") {
+        let (major, minor) = parse_os_version(ver)?;
+        return Some(Target::air64_ios(major, minor));
+    }
+    if let Some(ver) = rest.strip_prefix("visionos").or_else(|| rest.strip_prefix("xros")) {
+        let (major, minor) = parse_os_version(ver)?;
+        return Some(Target::air64_visionos(major, minor));
+    }
+    None
+}
+
+fn split_target_kvs(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut in_quotes = false;
+    let mut start = 0usize;
+    for (i, b) in s.bytes().enumerate() {
+        if b == b'"' {
+            in_quotes = !in_quotes;
+        } else if b == b',' && !in_quotes {
+            out.push(&s[start..i]);
+            start = i + 1;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+

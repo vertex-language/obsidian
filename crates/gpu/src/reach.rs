@@ -1,6 +1,5 @@
 //! The kernels and the functions they reach.
 
-use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -31,7 +30,7 @@ pub fn reachable(m: &Module) -> Result<Reach, GpuError> {
     let mut address_taken = vec![false; n];
     let mut stack: Vec<usize> = Vec::new();
     for (i, f) in m.functions.iter().enumerate() {
-        if f.attrs.kernel.is_some() {
+        if f.attrs.kernel.is_some() || f.attrs.visible {
             seen[i] = true;
             stack.push(i);
         }
@@ -49,23 +48,14 @@ pub fn reachable(m: &Module) -> Result<Reach, GpuError> {
                     Opcode::PtrSym => (Sym(node.args[0]), true),
                     _ => continue,
                 };
-                match m.symbols[sym.index()].1 {
-                    SymKind::Function(ci) => {
-                        if by_address {
-                            address_taken[ci] = true;
-                        }
-                        if !seen[ci] {
-                            seen[ci] = true;
-                            stack.push(ci);
-                        }
+                if let SymKind::Function(ci) = m.symbols[sym.index()].1 {
+                    if by_address {
+                        address_taken[ci] = true;
                     }
-                    SymKind::ExternFn(_) => {
-                        return Err(GpuError::in_func(
-                            &func.name,
-                            format!("@{} is extern; GPU modules link nothing", m.symbols[sym.index()].0),
-                        ));
+                    if !seen[ci] {
+                        seen[ci] = true;
+                        stack.push(ci);
                     }
-                    _ => {}
                 }
             }
         }

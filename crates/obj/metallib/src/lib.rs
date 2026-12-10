@@ -31,6 +31,7 @@ pub enum FunctionType {
     Vertex = 0,
     Fragment = 1,
     Kernel = 2,
+    Visible = 4,
 }
 
 /// One tagged field: four letters and its data.
@@ -77,8 +78,8 @@ pub struct Function {
 }
 
 impl Function {
-    /// A kernel entry as xcrun writes one: `NAME TYPE HASH MDSZ OFFT VERS`.
-    pub fn kernel(name: &str, air: (u16, u16), msl: (u16, u16), bitcode: Vec<u8>) -> Self {
+    /// A function entry of `ty` as xcrun writes one: `NAME TYPE HASH MDSZ OFFT VERS`.
+    pub fn entry(name: &str, ty: FunctionType, air: (u16, u16), msl: (u16, u16), bitcode: Vec<u8>) -> Self {
         let mut nm = Vec::from(name.as_bytes());
         nm.push(0);
         let mut vers = Vec::with_capacity(8);
@@ -87,10 +88,10 @@ impl Function {
         }
         Self {
             name: String::from(name),
-            ty: FunctionType::Kernel as u8,
+            ty: ty as u8,
             tags: alloc::vec![
                 Tag::new(b"NAME", nm),
-                Tag::new(b"TYPE", alloc::vec![FunctionType::Kernel as u8]),
+                Tag::new(b"TYPE", alloc::vec![ty as u8]),
                 Tag::new(b"HASH", Vec::new()),
                 Tag::new(b"MDSZ", Vec::new()),
                 Tag::new(b"OFFT", Vec::new()),
@@ -100,6 +101,11 @@ impl Function {
             public_metadata: Vec::new(),
             private_metadata: Vec::new(),
         }
+    }
+
+    /// A kernel entry as xcrun writes one: `NAME TYPE HASH MDSZ OFFT VERS`.
+    pub fn kernel(name: &str, air: (u16, u16), msl: (u16, u16), bitcode: Vec<u8>) -> Self {
+        Self::entry(name, FunctionType::Kernel, air, msl, bitcode)
     }
 }
 
@@ -349,21 +355,46 @@ pub fn write(lib: &Library) -> Vec<u8> {
     out
 }
 
-/// A macOS library of `kernels`: `(name, wrapped bitcode)` pairs, one module each.
-pub fn build_macos(os: (u16, u16), air: (u16, u16), msl: (u16, u16), kernels: Vec<(String, Vec<u8>)>) -> Vec<u8> {
-    let (file_major, file_minor) = file_version(os.0);
+/// A library for any Apple platform (`platform`, `target_os`, `file_major.file_minor`) holding
+/// typed entries `(name, FunctionType, wrapped bitcode)`.
+pub fn build_platform(
+    platform: u16,
+    target_os: u8,
+    file_ver: (u16, u16),
+    os: (u16, u16),
+    air: (u16, u16),
+    msl: (u16, u16),
+    entries: Vec<(String, FunctionType, Vec<u8>)>,
+) -> Vec<u8> {
     let lib = Library {
-        platform: 0x8001,
-        file_major,
-        file_minor,
+        platform,
+        file_major: file_ver.0,
+        file_minor: file_ver.1,
         file_type: 0,
-        target_os: 0x81,
+        target_os,
         os_major: os.0,
         os_minor: os.1,
-        functions: kernels.into_iter().map(|(name, bc)| Function::kernel(&name, air, msl, bc)).collect(),
+        functions: entries
+            .into_iter()
+            .map(|(name, ty, bc)| Function::entry(&name, ty, air, msl, bc))
+            .collect(),
         extension: Vec::new(),
     };
     write(&lib)
+}
+
+/// A macOS library of `kernels`: `(name, wrapped bitcode)` pairs, one module each.
+pub fn build_macos(os: (u16, u16), air: (u16, u16), msl: (u16, u16), kernels: Vec<(String, Vec<u8>)>) -> Vec<u8> {
+    let fv = file_version(os.0);
+    build_platform(
+        0x8001,
+        0x81,
+        fv,
+        os,
+        air,
+        msl,
+        kernels.into_iter().map(|(n, bc)| (n, FunctionType::Kernel, bc)).collect(),
+    )
 }
 
 #[cfg(test)]

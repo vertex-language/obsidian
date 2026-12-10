@@ -40,6 +40,7 @@ pub fn has_side_effects(op: Opcode) -> bool {
             | Opcode::VaArg
             | Opcode::InlineAsm
             | Opcode::Gpu
+            | Opcode::TargetIntrinsic
             | Opcode::DivS
             | Opcode::DivU
             | Opcode::RemS
@@ -139,6 +140,11 @@ pub fn visit_operands(func: &Function, node: &InstNode, mut f: impl FnMut(Value)
         }
         Opcode::Call | Opcode::TailCall => {
             for &arg in &func.value_lists[node.args[1] as usize] {
+                f(arg);
+            }
+        }
+        Opcode::TargetIntrinsic => {
+            for &arg in &func.value_lists[node.args[0] as usize] {
                 f(arg);
             }
         }
@@ -372,6 +378,16 @@ pub fn apply_value_substitutions(func: &mut Function, subst: &[Option<Value>]) -
                         }
                     }
                 }
+                Opcode::TargetIntrinsic => {
+                    let list = &mut func.value_lists[node.args[0] as usize];
+                    for arg in list.iter_mut() {
+                        let nv = resolve(*arg);
+                        if nv != *arg {
+                            *arg = nv;
+                            changed = true;
+                        }
+                    }
+                }
                 Opcode::CallUnwind => {
                     let u = &mut func.call_unwinds[node.args[1] as usize];
                     if let Some(ref mut ptr) = u.callee_ptr {
@@ -528,7 +544,7 @@ pub fn recompute_use_counts(func: &mut Function) {
 
 /// Rewrites `func.insts[val.index()]` in place into an `Opcode::Const` of type `ty` and bit pattern `bits`.
 pub fn rewrite_as_const(func: &mut Function, val: Value, ty: Type, bits: u64) {
-    if ty == Type::F32 {
+    if matches!(ty, Type::F32 | Type::F16 | Type::Bf16) {
         func.insts[val.index()] = InstNode {
             op: Opcode::Const,
             ty,
@@ -570,13 +586,18 @@ pub fn rewrite_as_const(func: &mut Function, val: Value, ty: Type, bits: u64) {
 /// before any uses in `block` or dominated blocks). For `Type::V128`, materializes a 64-bit lane
 /// constant splatted across both lanes via `v128.splat.i64x2`.
 pub fn insert_const_in_block(func: &mut Function, block: Block, ty: Type, bits: u64) -> Value {
-    if ty == Type::V128 {
-        let lane_val = insert_const_in_block(func, block, Type::I64, bits);
+    if ty.is_vector() {
+        let (elem_ty, lane) = match ty {
+            Type::V32 => (Type::I16, obsidian_ir::SimdLane::I16x2),
+            Type::V64 => (Type::I32, obsidian_ir::SimdLane::I32x2),
+            _ => (Type::I64, obsidian_ir::SimdLane::I64x2),
+        };
+        let lane_val = insert_const_in_block(func, block, elem_ty, bits);
         let splat_val = Value(func.insts.len() as u32);
         func.insts.push(InstNode {
             op: Opcode::V128Splat,
-            ty: Type::V128,
-            subop: obsidian_ir::SimdLane::I64x2 as u8,
+            ty,
+            subop: lane as u8,
             flags: 0,
             use_count: 0,
             aux16: 0,
@@ -593,7 +614,7 @@ pub fn insert_const_in_block(func: &mut Function, block: Block, ty: Type, bits: 
         return insert_i128_const_in_block(func, block, bits as i64 as i128 as u128);
     }
     let val = Value(func.insts.len() as u32);
-    let node = if ty == Type::F32 {
+    let node = if matches!(ty, Type::F32 | Type::F16) {
         InstNode {
             op: Opcode::Const,
             ty,

@@ -107,6 +107,14 @@ impl Writer {
         self.write_u8(u8::from(attrs.used));
         self.write_opt_str(attrs.section.as_deref());
         self.write_u8(attrs.space as u8);
+        match attrs.fn_const {
+            None => self.write_u8(0),
+            Some((idx, ty)) => {
+                self.write_u8(1);
+                self.write_uvarint(u64::from(idx));
+                self.write_u8(ty as u8);
+            }
+        }
     }
 
     fn write_param_attrs(&mut self, attrs: &[ParamAttr]) {
@@ -284,7 +292,8 @@ fn encode_function(w: &mut Writer, func: &Function) {
     let bool_bits: u8 = u8::from(func.attrs.cold)
         | (u8::from(func.attrs.noreturn) << 1)
         | (u8::from(func.attrs.no_prologue) << 2)
-        | (u8::from(func.attrs.variadic) << 3);
+        | (u8::from(func.attrs.variadic) << 3)
+        | (u8::from(func.attrs.visible) << 4);
     w.write_u8(bool_bits);
     w.write_u16(func.attrs.align);
     w.write_opt_str(func.attrs.section.as_deref());
@@ -294,12 +303,20 @@ fn encode_function(w: &mut Writer, func: &Function) {
         None => w.write_u8(0),
         Some(k) => {
             w.write_u8(1);
+            w.write_u8(k.stage as u8);
             w.write_uvarint(k.max_threads as u64);
             w.write_uvarint(k.params.len() as u64);
             for p in &k.params {
-                w.write_u8(p.space as u8);
+                w.write_u8((p.space as u8) | ((p.kind as u8) << 4));
                 w.write_u8(p.elem as u8);
-                w.write_u8(p.access as u8);
+                w.write_u8((p.access as u8) | ((p.interp as u8) << 4));
+                w.write_u16(p.loc);
+            }
+            w.write_uvarint(k.outputs.len() as u64);
+            for o in &k.outputs {
+                w.write_u8(o.kind as u8);
+                w.write_u16(o.loc);
+                w.write_u8(o.ty as u8);
             }
         }
     }

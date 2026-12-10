@@ -1,0 +1,18 @@
+module @k10_half_vec4_scale
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @vec4_scale(%in: ptr(device, v128, read), %out: ptr(device, v128), %scale: f16) {
+entry:
+    %i = gpu.thread_id.x
+    %sixteen = i64.const 16
+    %i64 = i64.ext.u %i
+    %off = i64.mul %i64, %sixteen
+    %pin = ptr.add %in, %off
+    %v = v128.load %pin, align=16
+    %s32 = f32.promote %scale
+    %sv = v128.splat.f32x4 %s32
+    %res = v128.mul.f32x4 %v, %sv
+    %pout = ptr.add %out, %off
+    v128.store %pout, %res, align=16
+    ret
+}

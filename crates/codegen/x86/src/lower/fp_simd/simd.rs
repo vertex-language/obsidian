@@ -70,6 +70,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     emit(code, encode::movq_xmm_r64(dst, r));
                     emit(code, encode::punpcklqdq_rr(dst, dst));
                 }
+                _ => unreachable!("GPU-only vector lane on x86"),
             }
             commit_dst_xmm(code, func, ra, inst_val, dst);
         }
@@ -320,6 +321,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                         emit(code, encode::mov64_rr(dst, Gpr::R10));
                     }
                 }
+                _ => unreachable!("GPU-only vector lane on x86"),
             }
             commit_dst_gpr(code, ra, inst_val, dst);
         }
@@ -393,6 +395,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     emit(code, encode::pextrb_r_xmm_i(dst, fp_scratch0, 0));
                     commit_dst_gpr(code, ra, inst_val, dst);
                 }
+                _ => unreachable!("GPU-only vector lane on x86"),
             }
         }
 
@@ -558,6 +561,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     emit(code, encode::pextrb_r_xmm_i(dst, fp_scratch0, 0));
                     commit_dst_gpr(code, ra, inst_val, dst);
                 }
+                _ => unreachable!("GPU-only vector lane on x86"),
             }
         }
 

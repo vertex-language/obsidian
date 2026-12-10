@@ -1,105 +1,10 @@
-//! `.obs` kernels through the AIR backend, checked by LLVM's own reader and verifier.
-
-extern crate std;
-
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use std::path::PathBuf;
 
-use obsidian_ir::parse_module;
-
-use crate::*;
-
-const HEADER: &str = "target arch=air64, os=macos, abi=none, os_version=13.0\n";
-
-fn module(body: &str) -> obsidian_ir::Module {
-    let text = std::format!("module @k\n{HEADER}\n{body}");
-    let m = parse_module(&text).unwrap_or_else(|e| panic!("parse: {e:?}\n{text}"));
-    obsidian_ir::verify_module(&m).unwrap_or_else(|e| panic!("verify: {e:?}\n{text}"));
-    m
-}
-
-fn lower(body: &str) -> AirModule {
-    lower_module(&module(body), &AirOptions::default()).unwrap_or_else(|e| panic!("{e}"))
-}
-
-fn llvm_bin() -> Option<PathBuf> {
-    let candidates = [
-        std::env::var("LLVM_BIN").ok(),
-        Some(String::from("/opt/homebrew/opt/llvm/bin")),
-        Some(String::from("/usr/local/opt/llvm/bin")),
-    ];
-    candidates.into_iter().flatten().map(PathBuf::from).find(|p| p.join("llvm-dis").exists())
-}
-
-/// Runs LLVM's bitcode reader and IR verifier over the module and each kernel's extract;
-/// returns the disassembly of the whole module (empty when LLVM is not installed).
-fn llvm_check(name: &str, air: &AirModule) -> String {
-    let Some(bin) = llvm_bin() else {
-        std::eprintln!("skipping LLVM checks: no LLVM tools (set LLVM_BIN or install llvm)");
-        return String::new();
-    };
-    let dir = std::env::temp_dir().join(std::format!("obsidian-air-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut files = alloc::vec![(String::from("all"), air.bitcode())];
-    for (k, f) in &air.kernels {
-        let one = air.module.extract(*f);
-        files.push((k.clone(), obsidian_llvm_bc::wrap_darwin(&obsidian_llvm_bc::write_bitcode(&one))));
-    }
-    let mut dis = String::new();
-    for (file, bytes) in files {
-        let path = dir.join(std::format!("{file}.air"));
-        std::fs::write(&path, &bytes).unwrap();
-        let out = std::process::Command::new(bin.join("llvm-bcanalyzer")).arg(&path).output().unwrap();
-        assert!(out.status.success(), "llvm-bcanalyzer {file}: {}", String::from_utf8_lossy(&out.stderr));
-        // `opt` has no AIR target, so verify against another 64-bit one: the module, its
-        // types and its metadata are checked all the same.
-        let out = std::process::Command::new(bin.join("opt"))
-            .args(["-passes=verify", "-disable-output", "-mtriple=aarch64-apple-macosx"])
-            .arg(&path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "opt -verify {file}: {}\n{}", String::from_utf8_lossy(&out.stderr), air.text());
-        let out = std::process::Command::new(bin.join("llvm-dis")).arg(&path).arg("-o").arg("-").output().unwrap();
-        assert!(out.status.success(), "llvm-dis {file}: {}", String::from_utf8_lossy(&out.stderr));
-        if file == "all" {
-            dis = String::from_utf8(out.stdout).unwrap();
-        }
-    }
-    if std::env::var("AIR_KEEP").is_err() { let _ = std::fs::remove_dir_all(&dir); } else { std::eprintln!("kept {}", dir.display()); }
-    dis
-}
-
-fn assert_has(text: &str, needles: &[&str]) {
-    for n in needles {
-        assert!(text.contains(n), "missing `{n}` in:\n{text}");
-    }
-}
-
-const VECTOR_ADD: &str = r#"
-export kernel fn @vector_add(%a: ptr(device, f32, read), %b: ptr(device, f32, read), %c: ptr(device, f32), %n: i32) {
-entry:
-    %gid = gpu.thread_id.x
-    %ok = i32.cmp.ult %gid, %n
-    br_if %ok, body, done
-body:
-    %four = i32.const 4
-    %off = i32.mul %gid, %four
-    %off64 = i64.ext.u %off
-    %pa = ptr.add %a, %off64
-    %x = f32.load %pa
-    %pb = ptr.add %b, %off64
-    %y = f32.load %pb
-    %s = f32.add %x, %y
-    %pc = ptr.add %c, %off64
-    f32.store %pc, %s
-    br done
-done:
-    ret
-}
-"#;
+use crate::{lower_module, AirOptions};
+use super::*;
 
 #[test]
 fn vector_add_lowers_to_valid_air() {
@@ -224,18 +129,18 @@ done:
 
 #[test]
 fn device_calls_loops_and_stack_slots() {
-    let air = lower(include_str!("../tests_data/sum.obs"));
+    let air = lower(include_str!("../../tests_data/sum.obs"));
     let text = air.text();
     assert_has(
         &text,
         &[
-            "define i32 @index(<3 x i32> %thread_position_in_grid, i32 %threadgroups_per_grid)",
+            "define i32 @index(<3 x i32> %thread_position_in_grid, <3 x i32> %threadgroups_per_grid)",
             "extractelement <3 x i32> %thread_position_in_grid, i32 1",
             "define void @scale(i8* %0, float %1)",
             "= alloca [",
             "phi i32 [",
             "call void @scale(i8* %",
-            "call i32 @index(<3 x i32> %thread_position_in_grid, i32 %threadgroups_per_grid)",
+            "call i32 @index(<3 x i32> %thread_position_in_grid, <3 x i32> %threadgroups_per_grid)",
             "!\"air.arg_type_name\", !\"uint3\"",
             "!\"air.threadgroups_per_grid\"",
         ],
@@ -318,55 +223,6 @@ entry:
     assert!(e.msg.contains("device or group") || e.msg.contains("group or device"), "{e}");
 }
 
-// ---- on the GPU -------------------------------------------------------------------
-
-/// The Swift harness, built once; `None` without `swiftc`.
-fn harness() -> Option<&'static PathBuf> {
-    static HARNESS: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    HARNESS
-        .get_or_init(|| {
-            let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests_data/run_metal.swift");
-            let dir = std::env::temp_dir().join(std::format!("obsidian-air-harness-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).ok()?;
-            let exe = dir.join("run_metal");
-            let out = std::process::Command::new("swiftc").args(["-O", "-o"]).arg(&exe).arg(&src).output().ok()?;
-            if !out.status.success() {
-                std::eprintln!("swiftc failed: {}", String::from_utf8_lossy(&out.stderr));
-                return None;
-            }
-            Some(exe)
-        })
-        .as_ref()
-}
-
-/// Runs `kernel` from `air`'s metallib on the GPU; returns the harness's lines, or `None`
-/// when there is no Swift or Metal here.
-fn gpu_run(air: &AirModule, kernel: &str, threads: u32, group: u32, args: &[&str]) -> Option<Vec<String>> {
-    let Some(exe) = harness() else {
-        std::eprintln!("skipping GPU run: no swiftc");
-        return None;
-    };
-    let dir = std::env::temp_dir().join(std::format!("obsidian-air-run-{}-{kernel}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let lib = dir.join("k.metallib");
-    std::fs::write(&lib, air.metallib()).unwrap();
-    let out = std::process::Command::new(exe)
-        .arg(&lib)
-        .arg(kernel)
-        .arg(threads.to_string())
-        .arg(group.to_string())
-        .args(args)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("no Metal device") {
-        std::eprintln!("skipping GPU run: no Metal device");
-        return None;
-    }
-    assert!(out.status.success(), "{kernel}: {stderr}\n{}", air.text());
-    let _ = std::fs::remove_dir_all(&dir);
-    Some(String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect())
-}
 
 #[test]
 fn gpu_vector_add() {
@@ -383,9 +239,29 @@ fn gpu_vector_add() {
     assert_eq!(out[2], "arg2: 11.0,22.0,33.0,44.0,55.0,66.0,0.0,0.0");
 }
 
+/// Every AIR version the backend writes loads and runs on this machine's driver.
+#[test]
+fn gpu_every_air_version() {
+    for os in ["13.0", "14.0", "15.0", "26.0"] {
+        let header = std::format!("target arch=air64, os=macos, abi=none, os_version={os}\n");
+        let air = lower_module(&module_for(&header, VECTOR_ADD), &AirOptions::default()).unwrap_or_else(|e| panic!("{os}: {e}"));
+        llvm_check(&std::format!("vector_add-{os}"), &air);
+        let Some(out) = gpu_run(
+            &air,
+            "vector_add",
+            4,
+            4,
+            &["buf:f32:1,2,3,4", "buf:f32:10,20,30,40", "zero:f32:4", "val:i32:4"],
+        ) else {
+            return;
+        };
+        assert_eq!(out[2], "arg2: 11.0,22.0,33.0,44.0", "macOS {os}");
+    }
+}
+
 #[test]
 fn gpu_loops_device_calls_and_stack_slots() {
-    let air = lower(include_str!("../tests_data/sum.obs"));
+    let air = lower(include_str!("../../tests_data/sum.obs"));
     let Some(out) = gpu_run(&air, "sum", 4, 4, &["zero:f32:4", "val:i32:4"]) else { return };
     // (0 + 1 + 2 + 3) * 0.5 at every thread's index.
     assert_eq!(out[0], "arg0: 3.0,3.0,3.0,3.0");
@@ -459,35 +335,8 @@ entry:
 
 // ---- the shared GPU kernels (crates/gpu/tests_data) --------------------------------------
 
-include!("../../../gpu/tests_data/expect.rs");
+include!("../../../../gpu/tests_data/expect.rs");
 
-const INTS: &str = include_str!("../../../gpu/tests_data/ints.obs");
-const MATH: &str = include_str!("../../../gpu/tests_data/math.obs");
-const WARP: &str = include_str!("../../../gpu/tests_data/warp.obs");
-
-/// `body` lowered as written and after `-O3`, each checked by LLVM.
-fn lower_both(name: &str, body: &str) -> [AirModule; 2] {
-    let plain = lower(body);
-    llvm_check(name, &plain);
-    let mut m = module(body);
-    obsidian_opt::optimize_module(&mut m, obsidian_opt::OptLevel::Aggressive);
-    obsidian_ir::verify_module(&m).unwrap_or_else(|e| panic!("verify after -O3: {e:?}\n{m}"));
-    let opt = lower_module(&m, &AirOptions::default()).unwrap_or_else(|e| panic!("after -O3: {e}"));
-    llvm_check(&format!("{name}-O3"), &opt);
-    [plain, opt]
-}
-
-fn values<T: core::str::FromStr>(line: &str) -> Vec<T>
-where
-    T::Err: core::fmt::Debug,
-{
-    let (_, vals) = line.split_once(": ").unwrap();
-    vals.split(',').filter(|v| !v.is_empty()).map(|v| v.parse().unwrap()).collect()
-}
-
-fn csv<T: ToString>(v: &[T]) -> String {
-    v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")
-}
 
 #[test]
 fn gpu_integer_ops() {
@@ -531,6 +380,8 @@ fn gpu_math() {
         assert!(bad.is_empty(), "{}: {} wrong:\n{}", ["-O0", "-O3"][i], bad.len(), bad.join("\n"));
     }
 }
+
+/// Half precision: arithmetic, constants, math, SIMD-group reductions and every conversion.
 
 #[test]
 fn gpu_warp_operations() {
@@ -582,3 +433,4 @@ entry:
         assert_eq!(values::<f32>(&out[1]), want);
     }
 }
+

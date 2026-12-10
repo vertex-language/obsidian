@@ -7,12 +7,12 @@ impl Function {
     // 4.5. Portable 128-Bit SIMD (`v128`)
     // =========================================================================
 
-    /// Emits `%v = v128.splat.<lane> %scalar` (broadcast scalar across all lanes of a 128-bit vector).
+    /// Emits `%v = <vty>.splat.<lane> %scalar` (broadcast scalar across all lanes of a vector).
     pub fn v128_splat(&mut self, lane: SimdLane, scalar: Value) -> Value {
         self.bump_use(scalar);
         self.push_node(InstNode {
             op: Opcode::V128Splat,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -35,13 +35,13 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.replace_lane.<lane> %vec, %val, lane_idx`.
+    /// Emits `%v = <vty>.replace_lane.<lane> %vec, %val, lane_idx`.
     pub fn v128_replace_lane(&mut self, lane: SimdLane, vec: Value, val: Value, lane_idx: u8) -> Value {
         self.bump_use(vec);
         self.bump_use(val);
         self.push_node(InstNode {
             op: Opcode::V128ReplaceLane,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -50,13 +50,13 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.add.<lane> %a, %b`.
+    /// Emits `%v = <vty>.add.<lane> %a, %b`.
     pub fn v128_add(&mut self, lane: SimdLane, a: Value, b: Value) -> Value {
         self.bump_use(a);
         self.bump_use(b);
         self.push_node(InstNode {
             op: Opcode::V128Add,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -65,13 +65,13 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.sub.<lane> %a, %b`.
+    /// Emits `%v = <vty>.sub.<lane> %a, %b`.
     pub fn v128_sub(&mut self, lane: SimdLane, a: Value, b: Value) -> Value {
         self.bump_use(a);
         self.bump_use(b);
         self.push_node(InstNode {
             op: Opcode::V128Sub,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -80,13 +80,13 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.mul.<lane> %a, %b`.
+    /// Emits `%v = <vty>.mul.<lane> %a, %b`.
     pub fn v128_mul(&mut self, lane: SimdLane, a: Value, b: Value) -> Value {
         self.bump_use(a);
         self.bump_use(b);
         self.push_node(InstNode {
             op: Opcode::V128Mul,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -95,14 +95,14 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.fma.<lane> %a, %b, %c` (`a * b + c` lane-wise for `f32x4`/`f64x2`).
+    /// Emits `%v = <vty>.fma.<lane> %a, %b, %c` (`a * b + c` lane-wise).
     pub fn v128_fma(&mut self, lane: SimdLane, a: Value, b: Value, c: Value) -> Value {
         self.bump_use(a);
         self.bump_use(b);
         self.bump_use(c);
         self.push_node(InstNode {
             op: Opcode::V128Fma,
-            ty: Type::V128,
+            ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
@@ -111,20 +111,30 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.bitselect %mask, %a, %b` (`(a & mask) | (b & ~mask)`).
-    pub fn v128_bitselect(&mut self, mask: Value, a: Value, b: Value) -> Value {
+    /// Emits `%v = <vty>.bitselect %mask, %a, %b` (`(a & mask) | (b & ~mask)`).
+    pub fn vec_bitselect(&mut self, ty: Type, mask: Value, a: Value, b: Value) -> Value {
         self.bump_use(mask);
         self.bump_use(a);
         self.bump_use(b);
+        let subop = match ty {
+            Type::V32 => SimdLane::I8x4 as u8,
+            Type::V64 => SimdLane::I8x8 as u8,
+            _ => SimdLane::I8x16 as u8,
+        };
         self.push_node(InstNode {
             op: Opcode::V128Bitselect,
-            ty: Type::V128,
-            subop: 0,
+            ty,
+            subop,
             flags: 0,
             use_count: 0,
             aux16: mask.0 as i16,
             args: [a.0, b.0],
         })
+    }
+
+    /// Emits `%v = v128.bitselect %mask, %a, %b` (`(a & mask) | (b & ~mask)`).
+    pub fn v128_bitselect(&mut self, mask: Value, a: Value, b: Value) -> Value {
+        self.vec_bitselect(Type::V128, mask, a, b)
     }
 
     /// Emits `%m = v128.bitmask.<lane> %vec -> i32` (packs the MSB of each lane into a bitmask).
@@ -183,14 +193,19 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.swizzle %table, %indices` (dynamic 16-byte lookup; out-of-range `>= 16` produces `0`).
-    pub fn v128_swizzle(&mut self, table: Value, indices: Value) -> Value {
+    /// Emits `%v = <vty>.swizzle %table, %indices` (dynamic byte lookup; out-of-range produces `0`).
+    pub fn vec_swizzle(&mut self, ty: Type, table: Value, indices: Value) -> Value {
         self.bump_use(table);
         self.bump_use(indices);
+        let lane = match ty {
+            Type::V32 => SimdLane::I8x4,
+            Type::V64 => SimdLane::I8x8,
+            _ => SimdLane::I8x16,
+        };
         self.push_node(InstNode {
             op: Opcode::V128Swizzle,
-            ty: Type::V128,
-            subop: SimdLane::I8x16 as u8,
+            ty,
+            subop: lane as u8,
             flags: 0,
             use_count: 0,
             aux16: 0,
@@ -198,28 +213,44 @@ impl Function {
         })
     }
 
-    /// Emits `%v = v128.shuffle %a, %b, [lanes; 16]` (selects 16 bytes from `a` (`0..16`) and `b` (`16..32`)).
-    pub fn v128_shuffle(&mut self, a: Value, b: Value, lanes: [u8; 16]) -> Value {
+    /// Emits `%v = v128.swizzle %table, %indices` (dynamic 16-byte lookup; out-of-range `>= 16` produces `0`).
+    pub fn v128_swizzle(&mut self, table: Value, indices: Value) -> Value {
+        self.vec_swizzle(Type::V128, table, indices)
+    }
+
+    /// Emits `%v = <vty>.shuffle %a, %b, [lanes; N]` (N = 4 for v32, 8 for v64, 16 for v128).
+    pub fn vec_shuffle(&mut self, ty: Type, a: Value, b: Value, lanes: &[u8]) -> Value {
         self.bump_use(a);
         self.bump_use(b);
-        let lo = u64::from_le_bytes([
-            lanes[0], lanes[1], lanes[2], lanes[3], lanes[4], lanes[5], lanes[6], lanes[7],
-        ]);
-        let hi = u64::from_le_bytes([
-            lanes[8], lanes[9], lanes[10], lanes[11], lanes[12], lanes[13], lanes[14], lanes[15],
-        ]);
+        let mut buf = [0u8; 16];
+        let n = lanes.len().min(16);
+        buf[..n].copy_from_slice(&lanes[..n]);
+        let lo = u64::from_le_bytes(buf[0..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(buf[8..16].try_into().unwrap());
         let pool_idx = self.const_pool.len() as i16;
         self.const_pool.push(lo);
-        self.const_pool.push(hi);
+        if ty == Type::V128 {
+            self.const_pool.push(hi);
+        }
+        let lane = match ty {
+            Type::V32 => SimdLane::I8x4,
+            Type::V64 => SimdLane::I8x8,
+            _ => SimdLane::I8x16,
+        };
         self.push_node(InstNode {
             op: Opcode::V128Shuffle,
-            ty: Type::V128,
-            subop: SimdLane::I8x16 as u8,
+            ty,
+            subop: lane as u8,
             flags: InstFlags::CONST_POOL64,
             use_count: 0,
             aux16: pool_idx,
             args: [a.0, b.0],
         })
+    }
+
+    /// Emits `%v = v128.shuffle %a, %b, [lanes; 16]` (selects 16 bytes from `a` (`0..16`) and `b` (`16..32`)).
+    pub fn v128_shuffle(&mut self, a: Value, b: Value, lanes: [u8; 16]) -> Value {
+        self.vec_shuffle(Type::V128, a, b, &lanes)
     }
 
     /// Emits `%res, %carry_out = <ty>.add.carry %a, %b, %carry_in` (`res = a + b + (carry_in & 1)`).

@@ -7,7 +7,10 @@ use alloc::vec::Vec;
 use crate::bitcode::tags::*;
 use crate::bitcode::{BitcodeError, BITCODE_MAGIC, BITCODE_VERSION};
 use crate::func::Function;
-use crate::meta::{Access, FnAttrs, KernelAttrs, KernelParam, MemSpace, ParamAttr, SourceLoc, SymAttrs};
+use crate::meta::{
+    Access, FnAttrs, InterpMode, KernelAttrs, KernelParam, KernelParamKind, MemSpace, ParamAttr,
+    ShaderStage, SourceLoc, StageOutput, StageOutputKind, SymAttrs,
+};
 use crate::module::{ConstDef, DataReloc, ExternFn, GlobalDef, Module, SymKind, TlsDef};
 use crate::node::{
     AsmOperand, AsmRegSpec, Block, BlockData, BrIfTarget, BrTableData, CallUnwindTarget,
@@ -153,12 +156,20 @@ impl<'a> Reader<'a> {
         } else {
             MemSpace::Generic
         };
+        let fn_const = if self.version >= 4 && self.read_bool()? {
+            let idx = self.read_uvarint()? as u32;
+            let ty = decode_type(self.read_u8()?, self.pos)?;
+            Some((idx, ty))
+        } else {
+            None
+        };
         Ok(SymAttrs {
             align,
             visibility,
             section,
             used,
             space,
+            fn_const,
         })
     }
 
@@ -386,17 +397,47 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
     let param_attrs = r.read_param_attrs()?;
     let ret_ext = decode_arg_ext(r.read_u8()?, r.pos)?;
     let kernel = if r.version >= 2 && r.read_bool()? {
+        let stage = if r.version >= 4 {
+            let sr = r.read_u8()?;
+            ShaderStage::from_raw(sr).ok_or_else(|| r.err(format!("invalid ShaderStage tag {sr}")))?
+        } else {
+            ShaderStage::Compute
+        };
         let max_threads = r.read_uvarint()? as u32;
         let n = r.read_usize()?;
         let mut params = Vec::with_capacity(n.min(256));
         for _ in 0..n {
             let raw = r.read_u8()?;
-            let space = MemSpace::from_raw(raw).ok_or_else(|| r.err(format!("invalid MemSpace tag {raw}")))?;
+            let space = MemSpace::from_raw(raw & 0x0f).ok_or_else(|| r.err(format!("invalid MemSpace tag {raw}")))?;
+            let kind_raw = raw >> 4;
+            let kind = if kind_raw == 0 && !matches!(space, MemSpace::Generic) {
+                KernelParamKind::Buffer
+            } else {
+                KernelParamKind::from_raw(kind_raw).ok_or_else(|| r.err(format!("invalid KernelParamKind tag {kind_raw}")))?
+            };
             let elem = decode_type(r.read_u8()?, r.pos)?;
-            let access = if r.read_u8()? == 1 { Access::Read } else { Access::ReadWrite };
-            params.push(KernelParam { space, elem, access });
+            let acc_raw = r.read_u8()?;
+            let access = Access::from_raw(acc_raw & 0x0f)
+                .ok_or_else(|| r.err(format!("invalid Access tag {acc_raw}")))?;
+            let interp = InterpMode::from_raw(acc_raw >> 4)
+                .ok_or_else(|| r.err(format!("invalid InterpMode tag {}", acc_raw >> 4)))?;
+            let loc = if r.version >= 4 { r.read_u16()? } else { 0 };
+            params.push(KernelParam { kind, space, elem, access, loc, interp });
         }
-        Some(KernelAttrs { params, max_threads })
+        let mut outputs = Vec::new();
+        if r.version >= 4 {
+            let no = r.read_usize()?;
+            outputs.reserve(no.min(64));
+            for _ in 0..no {
+                let kr = r.read_u8()?;
+                let kind = StageOutputKind::from_raw(kr)
+                    .ok_or_else(|| r.err(format!("invalid StageOutputKind tag {kr}")))?;
+                let loc = r.read_u16()?;
+                let ty = decode_type(r.read_u8()?, r.pos)?;
+                outputs.push(StageOutput { kind, loc, ty });
+            }
+        }
+        Some(KernelAttrs { stage, params, outputs, max_threads })
     } else {
         None
     };
@@ -414,6 +455,7 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
         param_attrs,
         ret_ext,
         kernel,
+        visible: (bool_bits & (1 << 4)) != 0,
     };
 
     let param_types = r.read_types()?;

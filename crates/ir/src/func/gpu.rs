@@ -28,16 +28,22 @@ impl Function {
         self.push_gpu(GpuOp::Barrier, Type::Void, [mem, 0]);
     }
 
+    /// Emits `gpu.subgroup_barrier`: every thread of the subgroup (SIMD-group) waits here.
+    /// `mem` is as for [`Function::gpu_barrier`].
+    pub fn gpu_subgroup_barrier(&mut self, mem: u32) {
+        self.push_gpu(GpuOp::SubgroupBarrier, Type::Void, [mem, 0]);
+    }
+
     /// Emits `gpu.is_first`: `i1` true in the lowest active lane of the subgroup.
     pub fn gpu_is_first(&mut self) -> Value {
         self.push_gpu(GpuOp::IsFirst, Type::I1, [0, 0])
     }
 
-    /// Emits `gpu.ballot %cond` (`i64` lane mask), `gpu.any %cond` or `gpu.all %cond` (`i1`).
+    /// Emits `gpu.[quad.]ballot %cond` (`i64` lane mask), `gpu.[quad.]any %cond` or `gpu.[quad.]all %cond` (`i1`).
     pub fn gpu_vote(&mut self, op: GpuOp, cond: Value) -> Value {
         let ty = match op {
-            GpuOp::Ballot => Type::I64,
-            GpuOp::Any | GpuOp::All => Type::I1,
+            GpuOp::Ballot | GpuOp::QuadBallot => Type::I64,
+            GpuOp::Any | GpuOp::All | GpuOp::QuadAny | GpuOp::QuadAll => Type::I1,
             _ => panic!("gpu.{} is not a vote", op.as_str()),
         };
         self.bump_use(cond);
@@ -90,6 +96,26 @@ impl Function {
             use_count: 0,
             aux16: 0,
             args: [a.0, b],
+        })
+    }
+
+    /// Emits a target-specific intrinsic (`Opcode::TargetIntrinsic`) from [`crate::intrinsics`].
+    pub fn target_intrinsic(&mut self, id: u16, args: &[Value]) -> Value {
+        let desc = crate::intrinsics::lookup_by_id(id)
+            .expect("unknown target intrinsic id");
+        assert_eq!(args.len(), desc.params.len(), "{} expects {} args", desc.name, desc.params.len());
+        for &a in args {
+            self.bump_use(a);
+        }
+        let list_idx = self.alloc_value_list(args);
+        self.push_node(InstNode {
+            op: Opcode::TargetIntrinsic,
+            ty: desc.ret,
+            subop: 0,
+            flags: 0,
+            use_count: 0,
+            aux16: id as i16,
+            args: [list_idx, 0],
         })
     }
 }

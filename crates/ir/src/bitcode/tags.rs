@@ -20,6 +20,11 @@ pub(super) fn decode_type(raw: u8, pos: usize) -> Result<Type, BitcodeError> {
         8 => Ok(Type::F64),
         9 => Ok(Type::Ptr),
         10 => Ok(Type::V128),
+        11 => Ok(Type::F16),
+        12 => Ok(Type::Bf16),
+        13 => Ok(Type::V64),
+        14 => Ok(Type::V32),
+        15 => Ok(Type::Handle),
         _ => Err(BitcodeError::new(pos, format!("invalid Type tag {raw}"))),
     }
 }
@@ -132,6 +137,7 @@ pub(super) fn decode_os(raw: u8, pos: usize) -> Result<Os, BitcodeError> {
         6 => Ok(Os::Android),
         7 => Ok(Os::Wasi),
         8 => Ok(Os::Cuda),
+        9 => Ok(Os::VisionOs),
         _ => Err(BitcodeError::new(pos, format!("invalid Os tag {raw}"))),
     }
 }

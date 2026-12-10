@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod bitcode;
 pub mod fmt;
 pub mod func;
+pub mod intrinsics;
 pub mod meta;
 pub mod module;
 pub mod node;
@@ -20,8 +21,9 @@ pub use crate::bitcode::{
 };
 pub use crate::func::Function;
 pub use crate::meta::{
-    Access, ArgExt, BranchHint, FnAttrs, InlineAttr, KernelAttrs, KernelParam, MemSpace, OptAttr,
-    ParamAttr, SourceLoc, SymAttrs,
+    Access, ArgExt, BranchHint, FnAttrs, InlineAttr, InterpMode, KernelAttrs, KernelParam,
+    KernelParamKind, MemSpace, OptAttr, ParamAttr, ShaderStage, SourceLoc, StageOutput,
+    StageOutputKind, SymAttrs,
 };
 pub use crate::module::{ConstDef, DataReloc, ExternFn, GlobalDef, Module, SymKind, TlsDef};
 pub use crate::node::{
@@ -35,7 +37,10 @@ pub use crate::parse::{parse_air_triple, parse_module, parse_nvptx_triple, Parse
 pub use crate::target::{
     AArch64Features, Abi, Arch, Endian, ObjFormat, Os, Target, TlsModel, X86Features,
 };
-pub use crate::types::{CallConv, Linkage, SimdLane, Type, Visibility};
+pub use crate::types::{
+    bf16_bits_to_f32, f16_bits_to_f32, f32_to_bf16_bits, f32_to_f16_bits, CallConv, Linkage,
+    SimdLane, Type, Visibility,
+};
 pub use crate::verify::{
     verify_function, verify_function_with_options, verify_module, verify_module_with_options,
     VerifyError, VerifyOptions,
@@ -47,7 +52,8 @@ pub mod ir {
     pub use crate::{
         decode_bitcode, encode_bitcode, parse_module, verify_function,
         verify_function_with_options, verify_module, verify_module_with_options, Abi, Access, Arch,
-        GpuOp, KernelAttrs, KernelParam, MathOp, MemSpace,
+        GpuOp, InterpMode, KernelAttrs, KernelParam, KernelParamKind, MathOp, MemSpace, ShaderStage,
+        StageOutput, StageOutputKind,
         ArgExt, AsmOperand, AsmOptions, AsmRegSpec, AtomicRmwOp, BitcodeError, Block, BlockData,
         BranchHint, BrIfTarget, BrTableData, CallConv, ConstDef, DataReloc, Endian, ExternFn,
         FloatCC, FnAttrs, Function, GlobalDef, InlineAsmData, InlineAttr, InstFlags, InstNode,

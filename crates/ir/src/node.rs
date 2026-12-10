@@ -141,6 +141,19 @@ impl InstNode {
             Some(1u32 << (log2_plus1 - 1))
         }
     }
+
+    /// Encodes a power-of-two byte alignment (`1..=16384`) into `flags[7:4]`.
+    #[inline]
+    pub const fn encode_align(align: u32) -> Option<u8> {
+        if align == 0 || !align.is_power_of_two() {
+            return None;
+        }
+        let log2 = align.trailing_zeros();
+        if log2 > 14 {
+            return None;
+        }
+        Some(((log2 + 1) as u8) << 4)
+    }
 }
 
 /// Side-table record for a conditional branch (`br_if %cond, then_bb(args...), else_bb(args...)`).

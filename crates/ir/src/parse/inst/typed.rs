@@ -12,7 +12,7 @@ use crate::types::Type;
 
 use super::super::{ParseError, parse_type};
 use super::{
-    extract_offset, parse_atomic_rmw_op, parse_mem_order, resolve_sym, resolve_val,
+    extract_mem_attrs, parse_atomic_rmw_op, parse_mem_order, resolve_sym, resolve_val,
     split_top_level_commas,
 };
 
@@ -44,6 +44,13 @@ pub(super) fn parse_typed_inst(
             func.gpu_unary(op, ty, a)
         }]);
     }
+    const V128_OPS: [&str; 14] = [
+        "splat", "extract_lane", "replace_lane", "add", "sub", "mul", "fma", "bitselect", "bitmask",
+        "reduce_add", "reduce_min", "reduce_max", "swizzle", "shuffle",
+    ];
+    if ty.is_vector() && V128_OPS.contains(&op_s.split('.').next().unwrap_or("")) {
+        return parse_vec(ln, ty, head, op_s, &parts, func, val_map);
+    }
     {
         let (name, fast) = match op_s.strip_suffix(".fast") {
             Some(n) => (n, true),
@@ -71,8 +78,26 @@ pub(super) fn parse_typed_inst(
                     .or_else(|_| val_s.parse::<u128>().map(|u| u as i128))
                     .map_err(|_| ParseError::new(ln, format!("invalid i128 const `{val_s}`")))?;
                 return Ok(alloc::vec![func.i128_const(v)]);
+            } else if ty == Type::F16 {
+                let bits = if let Some(hex) = val_s.strip_prefix("0x") {
+                    u16::from_str_radix(hex, 16).map_err(|_| ParseError::new(ln, format!("invalid f16 const `{val_s}`")))?
+                } else {
+                    let v = val_s.parse::<f32>().map_err(|_| ParseError::new(ln, format!("invalid f16 const `{val_s}`")))?;
+                    crate::types::f32_to_f16_bits(v)
+                };
+                return Ok(alloc::vec![func.f16_const_bits(bits)]);
+            } else if ty == Type::Bf16 {
+                let bits = if let Some(hex) = val_s.strip_prefix("0x") {
+                    u16::from_str_radix(hex, 16).map_err(|_| ParseError::new(ln, format!("invalid bf16 const `{val_s}`")))?
+                } else {
+                    let v = val_s.parse::<f32>().map_err(|_| ParseError::new(ln, format!("invalid bf16 const `{val_s}`")))?;
+                    crate::types::f32_to_bf16_bits(v)
+                };
+                return Ok(alloc::vec![func.bf16_const_bits(bits)]);
             } else if ty == Type::F32 {
-                let bits = if let Ok(v) = val_s.parse::<f32>() {
+                let bits = if let Some(hex) = val_s.strip_prefix("0x") {
+                    u32::from_str_radix(hex, 16).map_err(|_| ParseError::new(ln, format!("invalid f32 const `{val_s}`")))?
+                } else if let Ok(v) = val_s.parse::<f32>() {
                     v.to_bits()
                 } else {
                     val_s.parse::<i64>().map_err(|_| ParseError::new(ln, format!("invalid f32 const `{val_s}`")))? as u32
@@ -80,7 +105,9 @@ pub(super) fn parse_typed_inst(
                 return Ok(alloc::vec![func.f32_const(f32::from_bits(bits))]);
             }
             if ty == Type::F64 {
-                let bits = if let Ok(v) = val_s.parse::<f64>() {
+                let bits = if let Some(hex) = val_s.strip_prefix("0x") {
+                    u64::from_str_radix(hex, 16).map_err(|_| ParseError::new(ln, format!("invalid f64 const `{val_s}`")))?
+                } else if let Ok(v) = val_s.parse::<f64>() {
                     if val_s.contains('.') || val_s.contains('e') || val_s.contains('E') {
                         v.to_bits()
                     } else {
@@ -107,8 +134,8 @@ pub(super) fn parse_typed_inst(
         }
         "load" => {
             let ptr = resolve_val(ln, parts[0], val_map)?;
-            let off = extract_offset(parts.get(1).copied());
-            return Ok(alloc::vec![func.load(ty, ptr, off)]);
+            let (off, align) = extract_mem_attrs(ln, parts.get(1..).unwrap_or(&[]))?;
+            return Ok(alloc::vec![func.load_aligned(ty, ptr, off, align)]);
         }
         s if s.starts_with("load.ext_") => {
             let ext = match &s[9..] {
@@ -120,14 +147,14 @@ pub(super) fn parse_typed_inst(
                 _ => LoadExtKind::S32,
             };
             let ptr = resolve_val(ln, parts[0], val_map)?;
-            let off = extract_offset(parts.get(1).copied());
-            return Ok(alloc::vec![func.load_ext(ty, ext, ptr, off)]);
+            let (off, align) = extract_mem_attrs(ln, parts.get(1..).unwrap_or(&[]))?;
+            return Ok(alloc::vec![func.load_ext_aligned(ty, ext, ptr, off, align)]);
         }
         "store" => {
             let ptr = resolve_val(ln, parts[0], val_map)?;
             let val = resolve_val(ln, parts[1], val_map)?;
-            let off = extract_offset(parts.get(2).copied());
-            func.store(ty, ptr, val, off);
+            let (off, align) = extract_mem_attrs(ln, parts.get(2..).unwrap_or(&[]))?;
+            func.store_aligned(ty, ptr, val, off, align);
             return Ok(Vec::new());
         }
         s if s.starts_with("atomic.load.") => {
@@ -160,6 +187,32 @@ pub(super) fn parse_typed_inst(
             let ptr = resolve_val(ln, parts[0], val_map)?;
             let val = resolve_val(ln, parts[1], val_map)?;
             return Ok(alloc::vec![func.atomic_rmw(ty, rmw_op, order, ptr, val)]);
+        }
+        "add.carry" | "sub.borrow" | "fshl" | "fshr" => {
+            if parts.len() != 3 {
+                return Err(ParseError::new(ln, format!("`{head}` takes 3 operands")));
+            }
+            let a = resolve_val(ln, parts[0], val_map)?;
+            let b = resolve_val(ln, parts[1], val_map)?;
+            let c = resolve_val(ln, parts[2], val_map)?;
+            return Ok(match op_s {
+                "add.carry" => {
+                    let (r, carry) = func.add_carry(ty, a, b, c);
+                    alloc::vec![r, carry]
+                }
+                "sub.borrow" => {
+                    let (r, borrow) = func.sub_borrow(ty, a, b, c);
+                    alloc::vec![r, borrow]
+                }
+                "fshl" => alloc::vec![func.fshl(ty, a, b, c)],
+                _ => alloc::vec![func.fshr(ty, a, b, c)],
+            });
+        }
+        "fma" => {
+            let a = resolve_val(ln, parts[0], val_map)?;
+            let b = resolve_val(ln, parts[1], val_map)?;
+            let c = resolve_val(ln, parts[2], val_map)?;
+            return Ok(alloc::vec![func.ffma(ty, a, b, c)]);
         }
         "select" => {
             let c = resolve_val(ln, parts[0], val_map)?;
@@ -232,8 +285,8 @@ pub(super) fn parse_typed_inst(
         "floor" => return Ok(alloc::vec![func.ffloor(ty, resolve_val(ln, parts[0], val_map)?)]),
         "ceil" => return Ok(alloc::vec![func.fceil(ty, resolve_val(ln, parts[0], val_map)?)]),
         "nearest" => return Ok(alloc::vec![func.fnearest(ty, resolve_val(ln, parts[0], val_map)?)]),
-        "promote" => return Ok(alloc::vec![func.float_promote(resolve_val(ln, parts[0], val_map)?)]),
-        "demote" => return Ok(alloc::vec![func.float_demote(resolve_val(ln, parts[0], val_map)?)]),
+        "promote" => return Ok(alloc::vec![func.float_promote_to(ty, resolve_val(ln, parts[0], val_map)?)]),
+        "demote" => return Ok(alloc::vec![func.float_demote_to(ty, resolve_val(ln, parts[0], val_map)?)]),
         "from_int.s" => return Ok(alloc::vec![func.float_from_int_s(ty, resolve_val(ln, parts[0], val_map)?)]),
         "from_int.u" => return Ok(alloc::vec![func.float_from_int_u(ty, resolve_val(ln, parts[0], val_map)?)]),
         "from_float.trunc_s" => return Ok(alloc::vec![func.from_float_trunc_s(ty, resolve_val(ln, parts[0], val_map)?)]),
@@ -385,3 +438,112 @@ pub(super) fn parse_typed_inst(
     Err(ParseError::new(ln, format!("unsupported instruction `{rhs}`")))
 }
 
+
+/// `<v32|v64|v128>.<op>[.<lane>[.s|.u]] operands`.
+fn parse_vec(
+    ln: usize,
+    vty: Type,
+    head: &str,
+    op_s: &str,
+    parts: &[&str],
+    func: &mut Function,
+    val_map: &BTreeMap<String, Value>,
+) -> Result<Vec<Value>, ParseError> {
+    use crate::types::SimdLane;
+    let mut it = op_s.split('.');
+    let name = it.next().unwrap_or("");
+    let lane_s = it.next();
+    let sign = it.next();
+    let bad = |msg: &str| ParseError::new(ln, format!("`{head}`: {msg}"));
+    let lane = match lane_s {
+        Some(l) => {
+            let parsed = SimdLane::from_name(l).ok_or_else(|| bad("unknown lane kind"))?;
+            if parsed.vec_type() != vty {
+                return Err(bad(&format!("lane `{l}` belongs to {}, not {}", parsed.vec_type().as_str(), vty.as_str())));
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
+    let need_lane = || lane.ok_or_else(|| bad("needs a lane kind, like `v128.add.i32x4`"));
+    let arity = match name {
+        "splat" | "bitmask" | "reduce_add" | "reduce_min" | "reduce_max" => 1,
+        "add" | "sub" | "mul" | "swizzle" | "extract_lane" => 2,
+        "replace_lane" | "fma" | "bitselect" | "shuffle" => 3,
+        _ => return Err(bad("unknown vector operation")),
+    };
+    if parts.len() != arity {
+        return Err(bad(&format!("takes {arity} operands")));
+    }
+    let lane_takes_sign = matches!(name, "reduce_min" | "reduce_max");
+    if sign.is_some() && !lane_takes_sign || it.next().is_some() {
+        return Err(bad("unexpected suffix"));
+    }
+    if matches!(name, "bitselect" | "swizzle" | "shuffle") && lane.is_some() {
+        return Err(bad("works on bytes and takes no lane kind"));
+    }
+    let v = |i: usize| resolve_val(ln, parts[i], val_map);
+    let lane_index = |s: &str, l: SimdLane| -> Result<u8, ParseError> {
+        let i: u8 = s.trim().parse().map_err(|_| bad("lane index must be a number"))?;
+        if i >= l.lane_count() {
+            return Err(bad(&format!("lane index {i} is past {} lanes", l.lane_count())));
+        }
+        Ok(i)
+    };
+    let r = match name {
+        "splat" => func.v128_splat(need_lane()?, v(0)?),
+        "extract_lane" => {
+            let l = need_lane()?;
+            let i = lane_index(parts[1], l)?;
+            func.v128_extract_lane(l, v(0)?, i)
+        }
+        "replace_lane" => {
+            let l = need_lane()?;
+            let i = lane_index(parts[2], l)?;
+            func.v128_replace_lane(l, v(0)?, v(1)?, i)
+        }
+        "add" => func.v128_add(need_lane()?, v(0)?, v(1)?),
+        "sub" => func.v128_sub(need_lane()?, v(0)?, v(1)?),
+        "mul" => func.v128_mul(need_lane()?, v(0)?, v(1)?),
+        "fma" => func.v128_fma(need_lane()?, v(0)?, v(1)?, v(2)?),
+        "bitselect" => func.vec_bitselect(vty, v(0)?, v(1)?, v(2)?),
+        "bitmask" => func.v128_bitmask(need_lane()?, v(0)?),
+        "reduce_add" => func.v128_reduce_add(need_lane()?, v(0)?),
+        "reduce_min" | "reduce_max" => {
+            let l = need_lane()?;
+            let signed = match (l.is_float(), sign) {
+                (true, None) => false,
+                (false, Some("s")) => true,
+                (false, Some("u")) => false,
+                (true, Some(_)) => return Err(bad("float lanes take no sign")),
+                (false, _) => return Err(bad("integer lanes need a sign: `.s` or `.u`")),
+            };
+            if name == "reduce_min" { func.v128_reduce_min(l, v(0)?, signed) } else { func.v128_reduce_max(l, v(0)?, signed) }
+        }
+        "swizzle" => func.vec_swizzle(vty, v(0)?, v(1)?),
+        _ => {
+            let list = parts[2]
+                .trim()
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .ok_or_else(|| bad("shuffle lanes go in `[...]`"))?;
+            let want_bytes: usize = match vty {
+                Type::V32 => 4,
+                Type::V64 => 8,
+                _ => 16,
+            };
+            let max_idx = (want_bytes * 2) as u8;
+            let items: Vec<&str> = list.split(',').map(str::trim).collect();
+            if items.len() != want_bytes {
+                return Err(bad(&format!("shuffle takes {want_bytes} byte indices")));
+            }
+            let mut lanes = Vec::with_capacity(want_bytes);
+            for s in items {
+                let b = s.parse::<u8>().ok().filter(|&b| b < max_idx).ok_or_else(|| bad(&format!("shuffle indices are 0..{max_idx}")))?;
+                lanes.push(b);
+            }
+            func.vec_shuffle(vty, v(0)?, v(1)?, &lanes)
+        }
+    };
+    Ok(alloc::vec![r])
+}

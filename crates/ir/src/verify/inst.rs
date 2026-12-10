@@ -1,5 +1,7 @@
 //! Per-opcode operand count, type legality, and side-table verification.
 
+use crate::module::SymKind;
+use crate::node::Sym;
 use super::*;
 
 pub(super) fn check_instruction(
@@ -402,6 +404,45 @@ pub(super) fn check_instruction(
                 ));
             }
         }
+        Opcode::TargetIntrinsic => {
+            let err = |msg: String, errors: &mut Vec<VerifyError>| {
+                errors.push(VerifyError::func_err(func, Some(bb), Some(inst_val), msg));
+            };
+            if let Some(m) = module {
+                if !m.target.arch.is_gpu() {
+                    err(format!("target intrinsics need a GPU target, not {}", m.target.arch.as_str()), errors);
+                }
+            }
+            let id = node.aux16 as u16;
+            match crate::intrinsics::lookup_by_id(id) {
+                None => err(format!("unknown target intrinsic id {id}"), errors),
+                Some(desc) => {
+                    if node.ty != desc.ret {
+                        err(format!("{} produces {:?}, got {:?}", desc.name, desc.ret, node.ty), errors);
+                    }
+                    match func.value_lists.get(node.args[0] as usize) {
+                        None => err(format!("{} value_list index {} out of bounds", desc.name, node.args[0]), errors),
+                        Some(args) => {
+                            if args.len() != desc.params.len() {
+                                err(
+                                    format!("{} expects {} operands, got {}", desc.name, desc.params.len(), args.len()),
+                                    errors,
+                                );
+                            }
+                            for (i, (&arg, &want)) in args.iter().zip(desc.params.iter()).enumerate() {
+                                let got = val_ty(arg);
+                                if got != Some(want) {
+                                    err(
+                                        format!("{} operand {i} must be {:?}, got {:?}", desc.name, want, got),
+                                        errors,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Opcode::Gpu => {
             let err = |msg: String, errors: &mut Vec<VerifyError>| {
                 errors.push(VerifyError::func_err(func, Some(bb), Some(inst_val), msg));
@@ -417,32 +458,42 @@ pub(super) fn check_instruction(
                     use crate::opcode::GpuOp as G;
                     let want_ty = match op {
                         _ if op.is_query() => Some(Type::I32),
-                        G::Barrier => Some(Type::Void),
-                        G::Ballot => Some(Type::I64),
-                        G::Any | G::All | G::IsFirst => Some(Type::I1),
+                        G::Barrier | G::SubgroupBarrier => Some(Type::Void),
+                        G::Ballot | G::QuadBallot => Some(Type::I64),
+                        G::Any | G::All | G::QuadAny | G::QuadAll | G::IsFirst => Some(Type::I1),
                         _ => None,
                     };
                     if let Some(t) = want_ty {
                         if node.ty != t {
                             err(format!("gpu.{} produces {:?}, got {:?}", op.as_str(), t, node.ty), errors);
                         }
-                    } else if !matches!(node.ty, Type::I32 | Type::F32) {
-                        err(format!("gpu.{} works on i32 or f32 values, got {:?}", op.as_str(), node.ty), errors);
-                    } else if node.ty == Type::I32 && matches!(op, G::ReduceMin | G::ReduceMax) {
+                    } else if !matches!(node.ty, Type::I32 | Type::F32 | Type::F16 | Type::Bf16) {
+                        err(format!("gpu.{} works on i32, f32, f16 or bf16 values, got {:?}", op.as_str(), node.ty), errors);
+                    } else if node.ty == Type::I32 && matches!(op, G::ReduceMin | G::ReduceMax | G::QuadReduceMin | G::QuadReduceMax) {
                         err(format!("i32 gpu.{} needs a sign: use {}_s or {}_u", op.as_str(), op.as_str(), op.as_str()), errors);
-                    } else if node.ty == Type::F32
-                        && matches!(op, G::ReduceMinS | G::ReduceMinU | G::ReduceMaxS | G::ReduceMaxU)
+                    } else if node.ty.is_float()
+                        && matches!(
+                            op,
+                            G::ReduceMinS
+                                | G::ReduceMinU
+                                | G::ReduceMaxS
+                                | G::ReduceMaxU
+                                | G::QuadReduceMinS
+                                | G::QuadReduceMinU
+                                | G::QuadReduceMaxS
+                                | G::QuadReduceMaxU
+                        )
                     {
-                        err(format!("gpu.{} is for i32; f32 uses reduce.min / reduce.max", op.as_str()), errors);
+                        err(format!("gpu.{} is for i32; floats use reduce.min / reduce.max", op.as_str()), errors);
                     }
-                    if op == G::Barrier && node.args[0] & !(G::MEM_DEVICE | G::MEM_GROUP) != 0 {
+                    if op.is_barrier() && node.args[0] & !(G::MEM_DEVICE | G::MEM_GROUP) != 0 {
                         err(format!("gpu.barrier has unknown memory flags {:#x}", node.args[0]), errors);
                     }
                     let n = op.operand_count();
                     if n >= 1 {
                         let a = val_ty(Value(node.args[0]));
                         let want = match op {
-                            G::Ballot | G::Any | G::All => Some(Type::I1),
+                            G::Ballot | G::Any | G::All | G::QuadBallot | G::QuadAny | G::QuadAll => Some(Type::I1),
                             _ => Some(node.ty),
                         };
                         if a != want {
@@ -455,13 +506,101 @@ pub(super) fn check_instruction(
                 }
             }
         }
-        Opcode::FMath => {
-            if !matches!(node.ty, Type::F32 | Type::F64) {
+        Opcode::V128Splat
+        | Opcode::V128ExtractLane
+        | Opcode::V128ReplaceLane
+        | Opcode::V128Add
+        | Opcode::V128Sub
+        | Opcode::V128Mul
+        | Opcode::V128Fma
+        | Opcode::V128Bitselect
+        | Opcode::V128Bitmask
+        | Opcode::V128ReduceAdd
+        | Opcode::V128ReduceMin
+        | Opcode::V128ReduceMax
+        | Opcode::V128Swizzle
+        | Opcode::V128Shuffle => {
+            let mut bad = |msg: String| errors.push(VerifyError::func_err(func, Some(bb), Some(inst_val), msg));
+            let name = node.op.op_name();
+            let Some(lane) = crate::types::SimdLane::from_raw(node.subop & 0x7f) else {
+                bad(format!("v128.{name} has an unknown lane kind {}", node.subop));
+                return;
+            };
+            let vty = if node.op == Opcode::V128Bitselect {
+                if node.ty.is_vector() { node.ty } else { Type::V128 }
+            } else {
+                lane.vec_type()
+            };
+            let elem = lane.elem_type();
+            let vec_arg = |v: u32| val_ty(Value(v)) == Some(vty);
+            let (a, b, c) = (node.args[0], node.args[1], node.aux16 as u16 as u32);
+            let (want_ty, vec_args): (Type, &[u32]) = match node.op {
+                Opcode::V128Splat => (vty, &[]),
+                Opcode::V128ExtractLane => (elem, &[a]),
+                Opcode::V128ReplaceLane => (vty, &[a]),
+                Opcode::V128Fma => (vty, &[a, b, c]),
+                Opcode::V128Bitselect => (vty, &[a, b, c]),
+                Opcode::V128Bitmask => (Type::I32, &[a]),
+                Opcode::V128ReduceAdd | Opcode::V128ReduceMin | Opcode::V128ReduceMax => (elem, &[a]),
+                _ => (vty, &[a, b]),
+            };
+            let prefix = vty.as_str();
+            if node.ty != want_ty {
+                bad(format!("{prefix}.{name}.{} produces {want_ty:?}, got {:?}", lane.as_str(), node.ty));
+            }
+            if vec_args.iter().any(|&v| !vec_arg(v)) {
+                bad(format!("{prefix}.{name} operands must be {prefix}"));
+            }
+            let scalar = match node.op {
+                Opcode::V128Splat => Some(a),
+                Opcode::V128ReplaceLane => Some(b),
+                _ => None,
+            };
+            if let Some(s) = scalar {
+                if val_ty(Value(s)) != Some(elem) {
+                    bad(format!("{prefix}.{name}.{} takes a {elem:?} lane value, got {:?}", lane.as_str(), val_ty(Value(s))));
+                }
+            }
+            if matches!(node.op, Opcode::V128ExtractLane | Opcode::V128ReplaceLane)
+                && !(0..i16::from(lane.lane_count())).contains(&node.aux16)
+            {
+                bad(format!("{prefix}.{name} lane index {} is past {} lanes", node.aux16, lane.lane_count()));
+            }
+            if node.op == Opcode::V128Fma && !lane.is_float() {
+                bad(format!("{prefix}.fma needs float lanes"));
+            }
+            if node.subop & 0x80 != 0
+                && !(matches!(node.op, Opcode::V128ReduceMin | Opcode::V128ReduceMax) && !lane.is_float())
+            {
+                bad(format!("{prefix}.{name} takes no sign"));
+            }
+        }
+        Opcode::FloatPromote | Opcode::FloatDemote => {
+            let from = val_ty(Value(node.args[0]));
+            let bits = |t: Type| t.fixed_bits().unwrap_or(0);
+            let ok = match from {
+                Some(f) if f.is_float() && node.ty.is_float() => {
+                    if node.op == Opcode::FloatPromote { bits(node.ty) > bits(f) } else { bits(node.ty) < bits(f) }
+                }
+                _ => false,
+            };
+            if !ok {
+                let what = if node.op == Opcode::FloatPromote { "promote widens" } else { "demote narrows" };
                 errors.push(VerifyError::func_err(
                     func,
                     Some(bb),
                     Some(inst_val),
-                    format!("math operations need f32 or f64, got {:?}", node.ty),
+                    format!("{what} a float, not {:?} to {:?}", from, node.ty),
+                ));
+            }
+        }
+        Opcode::FMath => {
+            if !node.ty.is_float() {
+                errors.push(VerifyError::func_err(
+                    func,
+                    Some(bb),
+                    Some(inst_val),
+                    format!("math operations need f16, f32 or f64, got {:?}", node.ty),
                 ));
             }
             match crate::opcode::MathOp::from_raw(node.subop) {

@@ -9,12 +9,18 @@ impl Function {
 
     /// Emits `<ty>.load %ptr [, offset=N]`.
     pub fn load(&mut self, ty: Type, ptr: Value, offset: i16) -> Value {
+        self.load_aligned(ty, ptr, offset, None)
+    }
+
+    /// Emits `<ty>.load %ptr [, offset=N] [, align=A]`.
+    pub fn load_aligned(&mut self, ty: Type, ptr: Value, offset: i16, align: Option<u32>) -> Value {
         self.bump_use(ptr);
+        let flags = align.and_then(InstNode::encode_align).unwrap_or(0);
         self.push_node(InstNode {
             op: Opcode::Load,
             ty,
             subop: 0,
-            flags: 0,
+            flags,
             use_count: 0,
             aux16: offset,
             args: [ptr.0, 0],
@@ -23,12 +29,25 @@ impl Function {
 
     /// Emits `<ty>.load.ext_<kind> %ptr [, offset=N]`.
     pub fn load_ext(&mut self, ty: Type, ext: LoadExtKind, ptr: Value, offset: i16) -> Value {
+        self.load_ext_aligned(ty, ext, ptr, offset, None)
+    }
+
+    /// Emits `<ty>.load.ext_<kind> %ptr [, offset=N] [, align=A]`.
+    pub fn load_ext_aligned(
+        &mut self,
+        ty: Type,
+        ext: LoadExtKind,
+        ptr: Value,
+        offset: i16,
+        align: Option<u32>,
+    ) -> Value {
         self.bump_use(ptr);
+        let flags = align.and_then(InstNode::encode_align).unwrap_or(0);
         self.push_node(InstNode {
             op: Opcode::LoadExt,
             ty,
             subop: ext as u8,
-            flags: 0,
+            flags,
             use_count: 0,
             aux16: offset,
             args: [ptr.0, 0],
@@ -82,13 +101,19 @@ impl Function {
 
     /// Emits `<ty>.store %ptr, %val [, offset=N]`.
     pub fn store(&mut self, ty: Type, ptr: Value, val: Value, offset: i16) {
+        self.store_aligned(ty, ptr, val, offset, None);
+    }
+
+    /// Emits `<ty>.store %ptr, %val [, offset=N] [, align=A]`.
+    pub fn store_aligned(&mut self, ty: Type, ptr: Value, val: Value, offset: i16, align: Option<u32>) {
         self.bump_use(ptr);
         self.bump_use(val);
+        let flags = align.and_then(InstNode::encode_align).unwrap_or(0);
         self.push_node(InstNode {
             op: Opcode::Store,
             ty,
             subop: 0,
-            flags: 0,
+            flags,
             use_count: 0,
             aux16: offset,
             args: [ptr.0, val.0],

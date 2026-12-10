@@ -24,11 +24,11 @@ struct MemEntry {
 fn type_byte_size(ty: Type) -> i32 {
     match ty {
         Type::I1 | Type::I8 => 1,
-        Type::I16 => 2,
-        Type::I32 | Type::F32 => 4,
-        Type::I64 | Type::F64 | Type::Ptr => 8,
+        Type::I16 | Type::F16 | Type::Bf16 => 2,
+        Type::I32 | Type::F32 | Type::V32 => 4,
+        Type::I64 | Type::F64 | Type::V64 | Type::Ptr => 8,
         Type::I128 | Type::V128 => 16,
-        Type::Void => 0,
+        Type::Void | Type::Handle => 0,
     }
 }
 
@@ -217,6 +217,7 @@ pub fn optimize_memory_ops(func: &mut Function) -> usize {
                 | Opcode::AtomicCas
                 | Opcode::MemFence
                 | Opcode::Gpu
+                | Opcode::TargetIntrinsic
                 | Opcode::VaStart
                 | Opcode::VaArg => {
                     known.clear();

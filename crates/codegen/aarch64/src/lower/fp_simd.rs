@@ -341,6 +341,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                     let r = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::X16);
                     emit(code, encode::dup_2d_gpr(dst, GprOrXzr::Gpr(r)));
                 }
+                _ => unreachable!("GPU-only vector lane on AArch64"),
             }
             commit_dst_vec(code, func, ra, inst_val, dst);
         }
@@ -529,6 +530,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                 ir::SimdLane::I16x8 => 15,
                 ir::SimdLane::I32x4 | ir::SimdLane::F32x4 => 31,
                 ir::SimdLane::I64x2 | ir::SimdLane::F64x2 => 63,
+                _ => unreachable!("GPU-only vector lane on aarch64"),
             };
             for i in 0..n {
                 match lane {
@@ -540,6 +542,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                     ir::SimdLane::I64x2 | ir::SimdLane::F64x2 => {
                         emit(code, encode::umov_x(GprOrXzr::Gpr(Gpr::X17), src, i))
                     }
+                    _ => unreachable!("GPU-only vector lane on aarch64"),
                 }
                 emit(code, encode::lsr64_imm(GprOrXzr::Gpr(Gpr::X17), GprOrXzr::Gpr(Gpr::X17), msb_shift));
                 emit(
@@ -597,6 +600,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                     emit(code, encode::umov_x(GprOrXzr::Gpr(dst_reg), VecReg::V16, 0));
                     commit_dst_gpr(code, ra, inst_val, dst_reg);
                 }
+                _ => unreachable!("GPU-only vector lane on aarch64"),
             }
         }
 
@@ -728,6 +732,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                     emit(code, encode::umov_w(GprOrXzr::Gpr(dst_reg), VecReg::V16, 0));
                     commit_dst_gpr(code, ra, inst_val, dst_reg);
                 }
+                _ => unreachable!("GPU-only vector lane on aarch64"),
             }
         }
 

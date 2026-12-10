@@ -300,6 +300,13 @@ pub fn infer_spaces(m: &Module, reach: &Reach, policy: Conflict) -> Result<Space
                                 st.join(fi, r, s)?;
                             }
                         }
+                        Opcode::TargetIntrinsic => {
+                            if node.ty == Type::Ptr
+                                && (node.aux16 as u16) == obsidian_ir::intrinsics::air::AirIntrinsic::GetReadSampler as u16
+                            {
+                                st.join(fi, v, Some(MemSpace::Const))?;
+                            }
+                        }
                         _ => {}
                     }
                 }

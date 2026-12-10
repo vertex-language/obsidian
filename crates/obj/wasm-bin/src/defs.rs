@@ -63,11 +63,13 @@ impl ValType {
         match ty {
             Type::Void => None,
             Type::I1 | Type::I8 | Type::I16 | Type::I32 => Some(Self::I32),
-            Type::I64 | Type::I128 => Some(Self::I64),
+            // The verifier keeps f16/bf16/v32/v64 off CPU targets; carried as their bit pattern.
+            Type::F16 | Type::Bf16 | Type::V32 => Some(Self::I32),
+            Type::I64 | Type::I128 | Type::V64 => Some(Self::I64),
             Type::F32 => Some(Self::F32),
             Type::F64 => Some(Self::F64),
             Type::V128 => Some(Self::V128),
-            Type::Ptr => {
+            Type::Ptr | Type::Handle => {
                 if ptr_bits == 64 {
                     Some(Self::I64)
                 } else {

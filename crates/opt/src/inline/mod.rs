@@ -406,6 +406,14 @@ pub(super) fn remap_non_terminator_node(
         let list_idx = caller.value_lists.len() as u32;
         caller.value_lists.push(remapped_args);
         node.args[1] = list_idx;
+    } else if node.op == Opcode::TargetIntrinsic {
+        let remapped_args: Vec<Value> = callee.value_lists[node.args[0] as usize]
+            .iter()
+            .map(|&v| map_val(v))
+            .collect();
+        let list_idx = caller.value_lists.len() as u32;
+        caller.value_lists.push(remapped_args);
+        node.args[0] = list_idx;
     } else if node.op == Opcode::CallIndirect {
         node.args[0] = map_val(Value(node.args[0])).0;
         let remapped_args: Vec<Value> = callee.value_lists[node.args[1] as usize]

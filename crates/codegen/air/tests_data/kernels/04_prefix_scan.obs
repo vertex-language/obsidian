@@ -1,0 +1,19 @@
+module @k04_prefix_scan
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @prefix_scan(%in: ptr(device, i32, read), %incl: ptr(device, i32), %excl: ptr(device, i32)) {
+entry:
+    %i = gpu.thread_id.x
+    %i64 = i64.ext.u %i
+    %four = i64.const 4
+    %off = i64.mul %i64, %four
+    %pin = ptr.add %in, %off
+    %v = i32.load %pin
+    %si = i32.gpu.scan.incl.add %v
+    %se = i32.gpu.scan.excl.add %v
+    %pi = ptr.add %incl, %off
+    %pe = ptr.add %excl, %off
+    i32.store %pi, %si
+    i32.store %pe, %se
+    ret
+}

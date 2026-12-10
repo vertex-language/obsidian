@@ -1,0 +1,55 @@
+module @k07_matmul_naive
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @matmul(%a: ptr(device, f32, read), %b: ptr(device, f32, read), %c: ptr(device, f32), %n: i32) {
+entry:
+    %col = gpu.thread_id.x
+    %row = gpu.thread_id.y
+    %in_c = i32.cmp.ult %col, %n
+    %in_r = i32.cmp.ult %row, %n
+    %in_b = i1.and %in_c, %in_r
+    br_if %in_b, init, done
+
+init:
+    %z = i32.const 0
+    %acc0 = f32.const 0.0
+    br loop(%z, %acc0)
+
+loop(%k: i32, %acc: f32):
+    %more = i32.cmp.ult %k, %n
+    br_if %more, body, store_res
+
+body:
+    %four = i64.const 4
+    %r_n = i32.mul %row, %n
+    %ai = i32.add %r_n, %k
+    %ai64 = i64.ext.u %ai
+    %aoff = i64.mul %ai64, %four
+    %pa = ptr.add %a, %aoff
+    %va = f32.load %pa
+
+    %k_n = i32.mul %k, %n
+    %bi = i32.add %k_n, %col
+    %bi64 = i64.ext.u %bi
+    %boff = i64.mul %bi64, %four
+    %pb = ptr.add %b, %boff
+    %vb = f32.load %pb
+
+    %acc1 = f32.fma %va, %vb, %acc
+    %one = i32.const 1
+    %k1 = i32.add %k, %one
+    br loop(%k1, %acc1)
+
+store_res:
+    %four2 = i64.const 4
+    %rn2 = i32.mul %row, %n
+    %ci = i32.add %rn2, %col
+    %ci64 = i64.ext.u %ci
+    %coff = i64.mul %ci64, %four2
+    %pc = ptr.add %c, %coff
+    f32.store %pc, %acc
+    br done
+
+done:
+    ret
+}

@@ -31,6 +31,7 @@ pub(super) fn parse_function_body(
     func.attrs.no_prologue = hdr.no_prologue;
     func.attrs.align = hdr.align;
     func.attrs.kernel = hdr.kernel.clone();
+    func.attrs.visible = hdr.visible;
 
     let mut val_map: BTreeMap<String, Value> = BTreeMap::new();
     let mut bb_map: BTreeMap<String, Block> = BTreeMap::new();
@@ -278,10 +279,30 @@ fn parse_atomic_rmw_op(ln: usize, s: &str) -> Result<AtomicRmwOp, ParseError> {
     }
 }
 
-fn extract_offset(part: Option<&str>) -> i16 {
-    part.and_then(|s| s.strip_prefix("offset="))
-        .and_then(|v| v.trim().parse::<i16>().ok())
-        .unwrap_or(0)
+fn extract_mem_attrs(ln: usize, extras: &[&str]) -> Result<(i16, Option<u32>), ParseError> {
+    let mut offset = 0i16;
+    let mut align = None;
+    for &part in extras {
+        let p = part.trim();
+        if let Some(v) = p.strip_prefix("offset=") {
+            offset = v
+                .trim()
+                .parse::<i16>()
+                .map_err(|_| ParseError::new(ln, format!("invalid offset `{p}`")))?;
+        } else if let Some(v) = p.strip_prefix("align=") {
+            let a = v
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| ParseError::new(ln, format!("invalid align `{p}`")))?;
+            if crate::node::InstNode::encode_align(a).is_none() {
+                return Err(ParseError::new(ln, format!("align `{a}` must be a power of two (1..=16384)")));
+            }
+            align = Some(a);
+        } else if !p.is_empty() {
+            return Err(ParseError::new(ln, format!("unknown memory attribute `{p}`")));
+        }
+    }
+    Ok((offset, align))
 }
 
 fn split_call_syntax(s: &str) -> (&str, Vec<&str>) {

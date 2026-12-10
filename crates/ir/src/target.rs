@@ -143,6 +143,8 @@ pub enum Os {
     Wasi    = 7,
     /// NVIDIA's CUDA driver (`nvptx64`).
     Cuda    = 8,
+    /// Apple visionOS (`xros`).
+    VisionOs = 9,
 }
 
 impl Os {
@@ -157,6 +159,7 @@ impl Os {
             Self::Android => "android",
             Self::Wasi    => "wasi",
             Self::Cuda    => "cuda",
+            Self::VisionOs => "visionos",
         }
     }
 }
@@ -356,6 +359,18 @@ impl Target {
     #[inline]
     pub const fn air64_macos(major: u8, minor: u8) -> Self {
         Self::new(Arch::Air64, Os::MacOs, Abi::None, ObjFormat::MetalLib).with_os_version(major, minor)
+    }
+
+    /// `target arch=air64, os=ios, os_version=MAJOR.MINOR` (Apple GPU for iOS, `.metallib`).
+    #[inline]
+    pub const fn air64_ios(major: u8, minor: u8) -> Self {
+        Self::new(Arch::Air64, Os::Ios, Abi::None, ObjFormat::MetalLib).with_os_version(major, minor)
+    }
+
+    /// `target arch=air64, os=visionos, os_version=MAJOR.MINOR` (Apple GPU for visionOS/xros, `.metallib`).
+    #[inline]
+    pub const fn air64_visionos(major: u8, minor: u8) -> Self {
+        Self::new(Arch::Air64, Os::VisionOs, Abi::None, ObjFormat::MetalLib).with_os_version(major, minor)
     }
 
     /// `target arch=nvptx64, os=cuda, gpu=sm_SM[, ptx=MAJOR.MINOR]` (NVIDIA GPU, `.ptx`). A

@@ -52,13 +52,13 @@ fn map_cv_type(ty: Type, ptr_bits: u8) -> u32 {
         Type::Void => T_VOID,
         Type::I1 => T_BOOL08,
         Type::I8 => T_INT1,
-        Type::I16 => T_INT2,
-        Type::I32 => T_INT4,
-        Type::I64 => T_INT8,
+        Type::I16 | Type::F16 | Type::Bf16 => T_INT2,
+        Type::I32 | Type::V32 => T_INT4,
+        Type::I64 | Type::V64 => T_INT8,
         Type::I128 | Type::V128 => T_INT16,
         Type::F32 => T_REAL32,
         Type::F64 => T_REAL64,
-        Type::Ptr => {
+        Type::Ptr | Type::Handle => {
             if ptr_bits == 64 {
                 T_64PVOID
             } else {

@@ -432,7 +432,7 @@ fn main() {
             if opt_level != opt::OptLevel::None {
                 opt::optimize_module(&mut module, opt_level);
             }
-            let options = codegen_air::AirOptions { fast_math };
+            let options = codegen_air::AirOptions { fast_math, ..Default::default() };
             let air = codegen_air::lower_module(&module, &options).unwrap_or_else(|e| {
                 eprintln!("{}: {e}", input_paths[0]);
                 process::exit(1);
@@ -456,9 +456,14 @@ fn main() {
                 eprintln!("error writing `{dst}`: {e}");
                 process::exit(1);
             });
-            let names: Vec<&str> = air.kernels.iter().map(|(n, _)| n.as_str()).collect();
+            let names: Vec<&str> = air.entries.iter().map(|(n, _, _)| n.as_str()).collect();
+            let os_label = match air.target_os {
+                ir::Os::Ios => "iOS",
+                ir::Os::VisionOs => "visionOS",
+                _ => "macOS",
+            };
             println!(
-                "Wrote {what} ({} bytes, AIR {}.{}, macOS {}.{}, kernels: {}) -> {dst}",
+                "Wrote {what} ({} bytes, AIR {}.{}, {os_label} {}.{}, entries: {}) -> {dst}",
                 bytes.len(),
                 air.air.0,
                 air.air.1,

@@ -2,7 +2,7 @@
 
 Prioritized roadmap of remaining features and hardware targets for the Obsidian compiler infrastructure (ordered from highest-priority correctness, ABI, and linker tasks to lower-priority optimization, debugging, and long-tail architecture targets).
 
-Everything already implemented—131/131 `.obs` opcodes (including `inline_asm`, `global_asm`, `no_prologue`, and 128-bit atomics) on `x86_64` & `AArch64`, compact binary `.obsbc` bitcode (`encode_bitcode` / `decode_bitcode`), native `#![no_std]` assemblers & textual `.s` disassembly (`compile_module_to_asm`), Emulated TLS (`TlsModel::Emulated`), `SystemZ` & `M68k` backends, 12-pass `obsidian-opt` with `-Os`/`-Oz` size modes, per-function `OptAttr`, cold block outlining, and whole-program LTO (`merge_ir_modules`, `optimize_lto`), `obsidian-ar`, `obsidian-dwarf` (DWARF v4/v5 & CodeView), `obsidian-wasm-bin`, `obsidian-jit`, `obsidian-cli`, and static/dynamic/PIE/shared-library linking in `obsidian-ld`—is documented in [README.md](README.md), [docs/ir.md](docs/ir.md), and [docs/instruct_table.md](docs/instruct_table.md).
+Everything already implemented—131/131 `.obs` opcodes (including `inline_asm`, `global_asm`, `no_prologue`, and 128-bit atomics) on `x86_64` & `AArch64`, compact binary `.obsbc` bitcode (`encode_bitcode` / `decode_bitcode`), native `#![no_std]` assemblers & textual `.s` disassembly (`compile_module_to_asm`), Emulated TLS (`TlsModel::Emulated`), `SystemZ` & `M68k` backends, Apple GPU AIR backend (`obsidian-codegen-air`, `obsidian-llvm-bc`, `obsidian-metallib` supporting macOS 13–26 / iOS 16–26 / visionOS 1–26, compute + vertex + fragment shaders, textures/samplers, 8×8 SIMD-group matrix unit, `f16`/`bf16`, vectors, and opaque pointers), NVIDIA GPU PTX backend (`obsidian-codegen-nvptx`, `obsidian-gpu`), 12-pass `obsidian-opt` with `-Os`/`-Oz` size modes, per-function `OptAttr`, cold block outlining, and whole-program LTO (`merge_ir_modules`, `optimize_lto`), `obsidian-ar`, `obsidian-dwarf` (DWARF v4/v5 & CodeView), `obsidian-wasm-bin`, `obsidian-jit`, `obsidian-cli`, and static/dynamic/PIE/shared-library linking in `obsidian-ld`—is documented in [README.md](README.md), [docs/ir.md](docs/ir.md), and [docs/instruct_table.md](docs/instruct_table.md).
 
 ---
 
@@ -31,8 +31,9 @@ Everything already implemented—131/131 `.obs` opcodes (including `inline_asm`,
   - [ ] `obsidian-isa-sparc` (`SparcV9` / `SparcV8`)
   - [ ] `obsidian-isa-lanai`, `obsidian-isa-arc`, `obsidian-isa-csky`
 - [ ] **GPU / Compute / Vector Targets:**
+  - [x] `obsidian-codegen-air` (Apple GPU AIR 2.5–2.8 / `.metallib`: macOS, iOS, visionOS)
+  - [x] `obsidian-codegen-nvptx` (NVIDIA PTX 64-bit)
   - [ ] `obsidian-isa-spirv` (Khronos SPIR-V)
-  - [ ] `obsidian-isa-nvptx` (NVIDIA PTX)
   - [ ] `obsidian-isa-amdgpu` (GCN / RDNA / CDNA)
   - [ ] `obsidian-isa-directx` (DXIL)
   - [ ] `obsidian-isa-ve` (NEC SX-Aurora)

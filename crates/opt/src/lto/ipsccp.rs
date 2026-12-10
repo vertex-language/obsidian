@@ -35,6 +35,8 @@ fn is_scalar_64_ty(ty: Type) -> bool {
             | Type::I16
             | Type::I32
             | Type::I64
+            | Type::F16
+            | Type::Bf16
             | Type::F32
             | Type::F64
             | Type::Ptr
@@ -59,6 +61,7 @@ fn is_pure_function(func: &Function) -> bool {
                     | Opcode::AtomicCas
                     | Opcode::MemFence
                     | Opcode::Gpu
+                    | Opcode::TargetIntrinsic
                     | Opcode::Call
                     | Opcode::CallIndirect
                     | Opcode::CallUnwind

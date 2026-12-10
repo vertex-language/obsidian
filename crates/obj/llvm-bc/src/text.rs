@@ -86,11 +86,11 @@ impl Printer {
         if !self.m.structs.is_empty() {
             self.out.push('\n');
             for s in self.m.structs.clone() {
-                if let Type::Struct { name: Some(name), fields, opaque } = self.m.type_of(s).clone() {
+                if let Type::Struct { name: Some(name), fields, opaque, packed } = self.m.type_of(s).clone() {
                     if opaque {
                         let _ = writeln!(self.out, "%{} = type opaque", quote(&name));
                     } else {
-                        let body = self.struct_body(&fields);
+                        let body = self.struct_body(&fields, packed);
                         let _ = writeln!(self.out, "%{} = type {body}", quote(&name));
                     }
                 }
@@ -125,10 +125,12 @@ impl Printer {
             Type::Double => String::from("double"),
             Type::Ptr { elem, space: 0 } => format!("{}*", self.ty(*elem)),
             Type::Ptr { elem, space } => format!("{} addrspace({space})*", self.ty(*elem)),
+            Type::OpaquePtr(0) => String::from("ptr"),
+            Type::OpaquePtr(space) => format!("ptr addrspace({space})"),
             Type::Vector { n, elem } => format!("<{n} x {}>", self.ty(*elem)),
             Type::Array { n, elem } => format!("[{n} x {}]", self.ty(*elem)),
             Type::Struct { name: Some(name), .. } => format!("%{}", quote(name)),
-            Type::Struct { name: None, fields, .. } => self.struct_body(fields),
+            Type::Struct { name: None, fields, packed, .. } => self.struct_body(fields, *packed),
             Type::Func { ret, params } => {
                 let ps: Vec<String> = params.iter().map(|&p| self.ty(p)).collect();
                 format!("{} ({})", self.ty(*ret), ps.join(", "))
@@ -136,12 +138,14 @@ impl Printer {
         }
     }
 
-    fn struct_body(&self, fields: &[TypeId]) -> String {
-        if fields.is_empty() {
-            return String::from("{}");
-        }
-        let fs: Vec<String> = fields.iter().map(|&f| self.ty(f)).collect();
-        format!("{{ {} }}", fs.join(", "))
+    fn struct_body(&self, fields: &[TypeId], packed: bool) -> String {
+        let inner = if fields.is_empty() {
+            String::from("{}")
+        } else {
+            let fs: Vec<String> = fields.iter().map(|&f| self.ty(f)).collect();
+            format!("{{ {} }}", fs.join(", "))
+        };
+        if packed { format!("<{inner}>") } else { inner }
     }
 
     fn global(&mut self, g: &Global) {
@@ -327,10 +331,16 @@ impl Printer {
                 ints(&inst.indices)
             ),
             Op::Call => {
-                let callee = inst.callee.unwrap();
-                let args: Vec<String> = inst.ops.iter().map(|&a| self.typed(fi, fo, a)).collect();
-                let ret = self.m.func(callee).ret;
-                format!("{res}call {fast}{} @{}({})", self.ty(ret), quote(&self.m.func(callee).name), args.join(", "))
+                if let Some(callee) = inst.callee {
+                    let args: Vec<String> = inst.ops.iter().map(|&a| self.typed(fi, fo, a)).collect();
+                    let ret = self.m.func(callee).ret;
+                    format!("{res}call {fast}{} @{}({})", self.ty(ret), quote(&self.m.func(callee).name), args.join(", "))
+                } else {
+                    let callee_val = self.val(fo, inst.ops[0]);
+                    let args: Vec<String> = inst.ops[1..].iter().map(|&a| self.typed(fi, fo, a)).collect();
+                    let ret = inst.ty;
+                    format!("{res}call {fast}{} {callee_val}({})", self.ty(ret), args.join(", "))
+                }
             }
             Op::Phi => {
                 let inc: Vec<String> = inst
@@ -382,7 +392,7 @@ impl Printer {
                 Type::Half => String::from("0xH0000"),
                 Type::BFloat => String::from("0xR0000"),
                 Type::Float | Type::Double => format_float(0.0),
-                Type::Ptr { .. } => String::from("null"),
+                Type::Ptr { .. } | Type::OpaquePtr(_) => String::from("null"),
                 _ => String::from("zeroinitializer"),
             },
             ConstKind::Int(v) => {
@@ -405,8 +415,31 @@ impl Printer {
                     .collect();
                 match self.m.type_of(k.ty) {
                     Type::Vector { .. } => format!("<{}>", es.join(", ")),
+                    Type::Struct { packed: true, .. } => format!("<{{ {} }}>", es.join(", ")),
                     Type::Struct { .. } => format!("{{ {} }}", es.join(", ")),
                     _ => format!("[{}]", es.join(", ")),
+                }
+            }
+            ConstKind::GlobalAddr { global, offset } => {
+                let g = &self.m.globals[global.0 as usize];
+                let elem_s = self.ty(g.elem);
+                let ptr_s = if self.m.opaque_pointers {
+                    if g.space == 0 { String::from("ptr") } else { format!("ptr addrspace({})", g.space) }
+                } else if g.space == 0 {
+                    format!("{elem_s}*")
+                } else {
+                    format!("{elem_s} addrspace({})*", g.space)
+                };
+                format!("getelementptr inbounds ({elem_s}, {ptr_s} @{}, i64 0, i64 {offset})", quote(&g.name))
+            }
+            ConstKind::FuncAddr(fid) => {
+                let f = &self.m.funcs[fid.0 as usize];
+                if self.m.opaque_pointers {
+                    format!("@{}", quote(&f.name))
+                } else {
+                    let ps: Vec<String> = f.params.iter().map(|p| self.ty(p.ty)).collect();
+                    let sig = format!("{} ({})*", self.ty(f.ret), ps.join(", "));
+                    format!("bitcast ({sig} @{} to {})", quote(&f.name), self.ty(k.ty))
                 }
             }
         }

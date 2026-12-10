@@ -1,0 +1,47 @@
+module @k08_transpose_tiled
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+global @tile: [256 x i8], align=4, space(group)
+
+export kernel fn @transpose(%in: ptr(device, f32, read), %out: ptr(device, f32), %w: i32) {
+entry:
+    %lx = gpu.local_id.x
+    %ly = gpu.local_id.y
+    %gx = gpu.thread_id.x
+    %gy = gpu.thread_id.y
+    %four = i64.const 4
+    %eight = i32.const 8
+
+    ; tile[ly * 8 + lx] = in[gy * w + gx]
+    %in_row = i32.mul %gy, %w
+    %in_idx = i32.add %in_row, %gx
+    %in_idx64 = i64.ext.u %in_idx
+    %in_off = i64.mul %in_idx64, %four
+    %pin = ptr.add %in, %in_off
+    %val = f32.load %pin
+
+    %tbase = ptr.sym @tile
+    %trow = i32.mul %ly, %eight
+    %tidx = i32.add %trow, %lx
+    %tidx64 = i64.ext.u %tidx
+    %toff = i64.mul %tidx64, %four
+    %ptw = ptr.add %tbase, %toff
+    f32.store %ptw, %val
+    gpu.barrier group
+
+    ; out[gx * w + gy] = tile[ly * 8 + lx]
+    %rrow = i32.mul %lx, %eight
+    %ridx = i32.add %rrow, %ly
+    %ridx64 = i64.ext.u %ridx
+    %roff = i64.mul %ridx64, %four
+    %ptr = ptr.add %tbase, %roff
+    %tval = f32.load %ptr
+
+    %orow = i32.mul %gx, %w
+    %oidx = i32.add %orow, %gy
+    %oidx64 = i64.ext.u %oidx
+    %ooff = i64.mul %oidx64, %four
+    %pout = ptr.add %out, %ooff
+    f32.store %pout, %tval
+    ret
+}

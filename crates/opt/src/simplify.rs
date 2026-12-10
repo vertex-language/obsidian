@@ -249,6 +249,8 @@ pub(crate) fn try_fold_const_with(
         Opcode::Neg => {
             let a = get_const(Value(node.args[0]))?;
             match node.ty {
+                Type::F16 => Some((a as u16 ^ 0x8000) as u64),
+                Type::Bf16 => Some((a as u16 ^ 0x8000) as u64),
                 Type::F32 => Some(((-f32::from_bits(a as u32)).to_bits()) as u64),
                 Type::F64 => Some((-f64::from_bits(a)).to_bits()),
                 _ => Some(mask_for_ty(node.ty, (-(a as i64)) as u64)),
@@ -257,6 +259,7 @@ pub(crate) fn try_fold_const_with(
         Opcode::Abs => {
             let a = get_const(Value(node.args[0]))?;
             match node.ty {
+                Type::F16 | Type::Bf16 => Some((a as u16 & 0x7FFF) as u64),
                 Type::F32 => Some((a as u32 & 0x7FFF_FFFF) as u64),
                 Type::F64 => Some(a & 0x7FFF_FFFF_FFFF_FFFF),
                 _ => {
@@ -312,7 +315,29 @@ pub(crate) fn try_fold_const_with(
         Opcode::FAdd | Opcode::FSub | Opcode::FMul | Opcode::FDiv => {
             let a = get_const(Value(node.args[0]))?;
             let b = get_const(Value(node.args[1]))?;
-            if node.ty == Type::F32 {
+            if node.ty == Type::F16 {
+                // Computed in f32 and rounded once: f32 carries more than twice f16's
+                // precision, so the result is the correctly rounded f16.
+                let fa = obsidian_ir::f16_bits_to_f32(a as u16);
+                let fb = obsidian_ir::f16_bits_to_f32(b as u16);
+                let r = match node.op {
+                    Opcode::FAdd => fa + fb,
+                    Opcode::FSub => fa - fb,
+                    Opcode::FMul => fa * fb,
+                    _ => fa / fb,
+                };
+                Some(u64::from(obsidian_ir::f32_to_f16_bits(r)))
+            } else if node.ty == Type::Bf16 {
+                let fa = obsidian_ir::bf16_bits_to_f32(a as u16);
+                let fb = obsidian_ir::bf16_bits_to_f32(b as u16);
+                let r = match node.op {
+                    Opcode::FAdd => fa + fb,
+                    Opcode::FSub => fa - fb,
+                    Opcode::FMul => fa * fb,
+                    _ => fa / fb,
+                };
+                Some(u64::from(obsidian_ir::f32_to_bf16_bits(r)))
+            } else if node.ty == Type::F32 {
                 let fa = f32::from_bits(a as u32);
                 let fb = f32::from_bits(b as u32);
                 let r = match node.op {
@@ -339,7 +364,12 @@ pub(crate) fn try_fold_const_with(
             let a = get_const(lhs_val)?;
             let b = get_const(Value(node.args[1]))?;
             let cc = FloatCC::from_raw(node.subop)?;
-            let (fa, fb) = if func.value_type(lhs_val) == Type::F32 {
+            let lhs_ty = func.value_type(lhs_val);
+            let (fa, fb) = if lhs_ty == Type::F16 {
+                (obsidian_ir::f16_bits_to_f32(a as u16) as f64, obsidian_ir::f16_bits_to_f32(b as u16) as f64)
+            } else if lhs_ty == Type::Bf16 {
+                (obsidian_ir::bf16_bits_to_f32(a as u16) as f64, obsidian_ir::bf16_bits_to_f32(b as u16) as f64)
+            } else if lhs_ty == Type::F32 {
                 (f32::from_bits(a as u32) as f64, f32::from_bits(b as u32) as f64)
             } else {
                 (f64::from_bits(a), f64::from_bits(b))

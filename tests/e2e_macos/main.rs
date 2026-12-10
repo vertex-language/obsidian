@@ -20,6 +20,7 @@ mod jit_opt_fuzz;
 mod link_native_exec;
 mod link_archives_dylibs;
 mod debug_dwarf_codeview;
+mod gpu_air;
 
 pub(crate) struct JitBuffer {
     pub(crate) ptr: *mut u8,

@@ -1,0 +1,25 @@
+module @k01_vector_add
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+export kernel fn @vector_add(%a: ptr(device, f32, read), %b: ptr(device, f32, read), %out: ptr(device, f32), %n: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %in_bounds = i32.cmp.ult %i, %n
+    br_if %in_bounds, body, exit
+
+body:
+    %i64 = i64.ext.u %i
+    %four = i64.const 4
+    %off = i64.mul %i64, %four
+    %pa = ptr.add %a, %off
+    %pb = ptr.add %b, %off
+    %po = ptr.add %out, %off
+    %va = f32.load %pa
+    %vb = f32.load %pb
+    %s = f32.add %va, %vb
+    f32.store %po, %s
+    br exit
+
+exit:
+    ret
+}

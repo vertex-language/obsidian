@@ -16,9 +16,9 @@ It's written in Rust with no external dependencies, and any frontend can use it.
 
 1. [**IR**](crates/ir): SSA with block parameters, written as `.obs` text or `.obsbc` bitcode
 1. [**Optimizer**](crates/opt): six optimization levels, inlining and whole-program LTO
-1. [**Code generation**](crates/codegen): instruction selection and encoding for x86-64, AArch64, SystemZ and M68k
+1. [**Code generation**](crates/codegen): instruction selection and encoding for x86-64, AArch64, SystemZ, M68k, Apple GPU (AIR) and NVIDIA GPU (PTX)
 1. [**Calling conventions and registers**](crates/abi): every target's ABI, and a register allocator that knows the hardware
-1. [**Objects and linking**](crates/obj): ELF, Mach-O, PE/COFF and WebAssembly objects, archives, and a linker for executables and shared libraries
+1. [**Objects and linking**](crates/obj): ELF, Mach-O, PE/COFF, WebAssembly, LLVM bitcode and Metal `.metallib` containers, archives, and a linker for executables and shared libraries
 1. [**Debug info**](crates/obj/dwarf): DWARF line tables, `.eh_frame` unwind info and Windows SEH
 1. [**JIT**](crates/obj/jit): run IR in memory, behind the optional `jit` feature
 
@@ -135,6 +135,8 @@ unused symbols.
 | `aarch64-windows` | AArch64 | AAPCS64 | PE/COFF |
 | `systemz-linux` | SystemZ (s390x) | s390x System V | ELF, big-endian |
 | `m68k-bare` | Motorola 68000 | M68k | ELF32, big-endian |
+| `air64-macos13`..`26`, `air64-ios16`..`26`, `air64-visionos1`..`26` | Apple GPU (AIR 2.5–2.8) | Metal | `.metallib` / `.air` |
+| `nvptx64-sm70`..`120` | NVIDIA GPU (PTX) | CUDA | `.ptx` |
 
 ## How it works
 
@@ -148,7 +150,7 @@ unused symbols.
   regalloc   register allocation
   codegen    instruction selection, per target
   isa        instruction encoding, per target
-  obj        ELF · Mach-O · PE/COFF · Wasm · archives · DWARF
+  obj        ELF · Mach-O · PE/COFF · Wasm · LLVM BC · MetalLib · archives · DWARF
         │
         ▼
   ld         executables and shared libraries     jit   in-memory execution

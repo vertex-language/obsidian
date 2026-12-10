@@ -7,7 +7,7 @@ use crate::node::{
     AsmOperand, Block, BlockData, BrIfTarget, BrTableData, CallUnwindTarget, InlineAsmData,
     InstFlags, InstNode, Sym, Value,
 };
-use crate::opcode::{AtomicRmwOp, FloatCC, IntCC, LoadExtKind, MemOrder, Opcode, TrapReason};
+use crate::opcode::{AtomicRmwOp, IntCC, LoadExtKind, MemOrder, Opcode, TrapReason};
 use crate::types::{CallConv, Linkage, SimdLane, Type};
 
 /// An SSA function in `obsidian-ir` (`export fn @name(...)` or `local fn @name(...)`).
@@ -343,7 +343,7 @@ impl Function {
         }
         if (node.flags & InstFlags::CONST_POOL64) != 0 {
             self.const_pool.get(node.args[0] as usize).copied()
-        } else if node.ty == Type::F32 {
+        } else if matches!(node.ty, Type::F32 | Type::F16) {
             Some(node.args[0] as u64)
         } else {
             Some((node.args[0] as i32 as i64) as u64)
@@ -613,6 +613,46 @@ impl Function {
         })
     }
 
+    /// Emits an `f16.const` from its IEEE-754 binary16 bit pattern.
+    #[inline]
+    pub fn f16_const_bits(&mut self, bits: u16) -> Value {
+        self.push_node(InstNode {
+            op: Opcode::Const,
+            ty: Type::F16,
+            subop: 0,
+            flags: 0,
+            use_count: 0,
+            aux16: 0,
+            args: [u32::from(bits), 0],
+        })
+    }
+
+    /// Emits an `f16.const`, rounding `val` to the nearest `f16`.
+    #[inline]
+    pub fn f16_const(&mut self, val: f32) -> Value {
+        self.f16_const_bits(crate::types::f32_to_f16_bits(val))
+    }
+
+    /// Emits a `bf16.const` from its bfloat16 bit pattern.
+    #[inline]
+    pub fn bf16_const_bits(&mut self, bits: u16) -> Value {
+        self.push_node(InstNode {
+            op: Opcode::Const,
+            ty: Type::Bf16,
+            subop: 0,
+            flags: 0,
+            use_count: 0,
+            aux16: 0,
+            args: [u32::from(bits), 0],
+        })
+    }
+
+    /// Emits a `bf16.const`, rounding `val` to the nearest `bf16`.
+    #[inline]
+    pub fn bf16_const(&mut self, val: f32) -> Value {
+        self.bf16_const_bits(crate::types::f32_to_bf16_bits(val))
+    }
+
     #[inline]
     pub fn f64_const(&mut self, val: f64) -> Value {
         let pool_idx = self.const_pool.len() as u32;
@@ -716,6 +756,7 @@ impl Function {
 }
 
 mod arith;
+mod typed_cmp;
 mod mem_ops;
 mod calls;
 mod ctl;

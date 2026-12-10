@@ -1,0 +1,36 @@
+module @k03_reduce_sum
+target arch=air64, os=macos, abi=none, os_version=14.0
+
+global @scratch: [128 x i8], align=4, space(group)
+
+export kernel fn @reduce_sum(%in: ptr(device, f32, read), %out: ptr(device, f32)) {
+entry:
+    %lid = gpu.local_id.x
+    %gid = gpu.thread_id.x
+    %four = i64.const 4
+    %gid64 = i64.ext.u %gid
+    %lid64 = i64.ext.u %lid
+    %goff = i64.mul %gid64, %four
+    %loff = i64.mul %lid64, %four
+    %base = ptr.sym @scratch
+    %pin = ptr.add %in, %goff
+    %val = f32.load %pin
+    %ps = ptr.add %base, %loff
+    f32.store %ps, %val
+    gpu.barrier group
+    %sum = f32.gpu.reduce.add %val
+    %zero = i32.const 0
+    %is0 = i32.cmp.eq %lid, %zero
+    br_if %is0, write, done
+
+write:
+    %grpid = gpu.group_id.x
+    %grpid64 = i64.ext.u %grpid
+    %ooff = i64.mul %grpid64, %four
+    %po = ptr.add %out, %ooff
+    f32.store %po, %sum
+    br done
+
+done:
+    ret
+}

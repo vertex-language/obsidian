@@ -189,7 +189,7 @@ pub fn propagate_constants(func: &mut Function) -> usize {
             {
                 continue;
             }
-            if matches!(node.ty, Type::V128 | Type::I128) {
+            if matches!(node.ty, Type::V32 | Type::V64 | Type::V128 | Type::I128 | Type::Handle) {
                 continue;
             }
             if let Lattice::Const(bits) = lattice[idx] {
@@ -266,7 +266,7 @@ pub fn propagate_constants(func: &mut Function) -> usize {
                 continue;
             }
             let ty = func.insts[p_val.index()].ty;
-            if matches!(ty, Type::Void | Type::V128 | Type::I128) {
+            if matches!(ty, Type::Void | Type::V32 | Type::V64 | Type::V128 | Type::I128 | Type::Handle) {
                 continue;
             }
             if let Lattice::Const(bits) = lattice[p_val.index()] {
@@ -362,7 +362,7 @@ fn eval_inst(
         }
     } else if has_side_effects(node.op)
         || node.has_second_result()
-        || matches!(node.ty, Type::V128 | Type::I128)
+        || matches!(node.ty, Type::V32 | Type::V64 | Type::V128 | Type::I128 | Type::Handle)
         || (node.op == Opcode::ICmp && func.value_type(Value(node.args[0])) == Type::I128)
     {
         Lattice::Overdefined

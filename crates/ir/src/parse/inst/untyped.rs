@@ -256,7 +256,7 @@ pub(super) fn parse_untyped_inst(
             func.spin_hint();
             return Ok(Some(Vec::new()));
         }
-        "gpu.barrier" => {
+        "gpu.barrier" | "gpu.subgroup_barrier" => {
             let mut mem = 0u32;
             for tok in rest.split(',').map(str::trim).filter(|t| !t.is_empty()) {
                 mem |= match tok {
@@ -265,11 +265,15 @@ pub(super) fn parse_untyped_inst(
                     _ => return Err(ParseError::new(ln, format!("unknown gpu.barrier memory `{tok}`"))),
                 };
             }
-            func.gpu_barrier(mem);
+            if head == "gpu.barrier" {
+                func.gpu_barrier(mem);
+            } else {
+                func.gpu_subgroup_barrier(mem);
+            }
             return Ok(Some(Vec::new()));
         }
         "gpu.is_first" => return Ok(Some(alloc::vec![func.gpu_is_first()])),
-        "gpu.ballot" | "gpu.any" | "gpu.all" => {
+        "gpu.ballot" | "gpu.any" | "gpu.all" | "gpu.quad.ballot" | "gpu.quad.any" | "gpu.quad.all" => {
             let op = GpuOp::from_name(&head[4..]).unwrap();
             let c = resolve_val(ln, rest, val_map)?;
             return Ok(Some(alloc::vec![func.gpu_vote(op, c)]));
@@ -285,6 +289,25 @@ pub(super) fn parse_untyped_inst(
                 }
                 None => return Err(ParseError::new(ln, format!("unknown GPU operation `{s}`"))),
             }
+        }
+        s if s.starts_with("air.") => {
+            let desc = crate::intrinsics::lookup_by_name(s)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target intrinsic `{s}`")))?;
+            let mut args = Vec::new();
+            let rest_trimmed = rest.trim();
+            if !rest_trimmed.is_empty() {
+                for a in split_top_level_commas(rest_trimmed) {
+                    args.push(resolve_val(ln, a, val_map)?);
+                }
+            }
+            if args.len() != desc.params.len() {
+                return Err(ParseError::new(
+                    ln,
+                    format!("`{s}` expects {} operands, got {}", desc.params.len(), args.len()),
+                ));
+            }
+            let v = func.target_intrinsic(desc.id, &args);
+            return Ok(Some(if desc.ret == Type::Void { Vec::new() } else { alloc::vec![v] }));
         }
         "frame.addr" => return Ok(Some(alloc::vec![func.frame_addr()])),
         "frame.return_addr" => return Ok(Some(alloc::vec![func.return_addr()])),
