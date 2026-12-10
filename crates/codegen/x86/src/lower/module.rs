@@ -114,16 +114,28 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
                         &bytes,
                     );
                     (s, Some(ci))
-                } else {
+                } else if c.relocs.is_empty() {
                     let s = art.define_rodata(name, ir::Linkage::Local, c.attrs.align, &bytes);
+                    art.symbols[s.index()].used = c.attrs.used;
+                    (s, None)
+                } else {
+                    // Pointers need load-time fixups, which Mach-O forbids in
+                    // `__TEXT` and PIE ELF forbids in `.rodata`: keep them in data
+                    // (LLVM's `__DATA,__const` / `.data.rel.ro`).
+                    let s = art.define_data_non_bss(name, ir::Linkage::Local, c.attrs.align, &bytes);
                     art.symbols[s.index()].used = c.attrs.used;
                     (s, None)
                 };
                 art.symbols[sym.index()].visibility = c.attrs.visibility;
                 let base_off = art.symbols[sym.index()].offset;
+                let const_sec = if c.attrs.section.is_none() && !c.relocs.is_empty() {
+                    SectionId::Data
+                } else {
+                    SectionId::Rodata
+                };
                 for r in &c.relocs {
                     let rel = Reloc {
-                        section: SectionId::Rodata,
+                        section: const_sec,
                         offset: base_off + r.offset,
                         sym: r.sym,
                         kind: RelocKind::Abs64,
@@ -174,7 +186,7 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
                             },
                             Some(ci),
                         )
-                    } else if g.is_readonly {
+                    } else if g.is_readonly && g.relocs.is_empty() {
                         let s = art.define_rodata(name, g.linkage, g.attrs.align, &bytes);
                         art.symbols[s.index()].used = g.attrs.used;
                         (s, SectionId::Rodata, None)

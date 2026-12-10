@@ -55,8 +55,14 @@ fn test_aarch64_phase3_floats_and_data_relocs() {
 
     let art = compile_module(&m);
     assert_eq!(art.relocs.len(), 2);
-    assert_eq!(art.relocs[0].section, obsidian_obj::SectionId::Rodata);
+    // A const holding a pointer lives in data: Mach-O forbids relocations in
+    // `__TEXT,__const` (ld64: "illegal text-relocations").
+    assert_eq!(art.relocs[0].section, obsidian_obj::SectionId::Data);
     assert_eq!(art.relocs[1].section, obsidian_obj::SectionId::Data);
+    let slice = art.symbols.iter().find(|s| s.name == "SLICE_HELLO").unwrap();
+    assert_eq!(slice.section, Some(obsidian_obj::SectionId::Data));
+    let text = art.symbols.iter().find(|s| s.name == "STR_HELLO").unwrap();
+    assert_eq!(text.section, Some(obsidian_obj::SectionId::Rodata));
 }
 
 #[test]

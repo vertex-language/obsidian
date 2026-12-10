@@ -61,7 +61,8 @@ fn test_x86_phase3_floats_and_data_relocs() {
 
     let art = compile_module(&m);
     assert_eq!(art.relocs.len(), 2);
-    assert_eq!(art.relocs[0].section, obsidian_obj::SectionId::Rodata);
+    // A const holding a pointer lives in data, not read-only text.
+    assert_eq!(art.relocs[0].section, obsidian_obj::SectionId::Data);
     assert_eq!(art.relocs[1].section, obsidian_obj::SectionId::Data);
 }
 
