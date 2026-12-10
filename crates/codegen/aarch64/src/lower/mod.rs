@@ -288,8 +288,9 @@ fn compile_function_with_info(
                     let rt2 = gpr_of(&ra, next_val);
                     let (base_reg, base_off) =
                         resolve_base_and_offset(&mut code, func, &ra, &folded, ir::Value(node.args[0]), 0);
-                    let off1 = (base_off + (node.aux16 as i32)) as i16;
-                    let off2 = (base_off + (next_node.aux16 as i32)) as i16;
+                    // Full `i32` offsets: stack slots in frames over 32 KiB must not wrap.
+                    let off1 = base_off + (node.aux16 as i32);
+                    let off2 = base_off + (next_node.aux16 as i32);
                     if let Some(pair_off) = uarch::can_fuse_into_ldp64(
                         rt1,
                         rt2,
@@ -330,8 +331,9 @@ fn compile_function_with_info(
                 {
                     let (base_reg, base_off) =
                         resolve_base_and_offset(&mut code, func, &ra, &folded, ir::Value(node.args[0]), 0);
-                    let off1 = (base_off + (node.aux16 as i32)) as i16;
-                    let off2 = (base_off + (next_node.aux16 as i32)) as i16;
+                    // Full `i32` offsets: stack slots in frames over 32 KiB must not wrap.
+                    let off1 = base_off + (node.aux16 as i32);
+                    let off2 = base_off + (next_node.aux16 as i32);
                     if let Some(pair_off) = uarch::can_fuse_into_stp64(off1, off2) {
                         let rt1 = GprOrXzr::Gpr(gpr_of(&ra, v1));
                         let rt2 = GprOrXzr::Gpr(gpr_of(&ra, v2));

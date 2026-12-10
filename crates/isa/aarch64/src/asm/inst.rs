@@ -581,7 +581,9 @@ pub(super) fn assemble_inst(
             if let Some(post_s) = ops.get(3) {
                 off = parse_int(post_s).unwrap_or(0) as i32;
             }
-            let poff = PairOffset7::try_new_64(off as i16)
+            let poff = i16::try_from(off)
+                .ok()
+                .and_then(PairOffset7::try_new_64)
                 .ok_or_else(|| AsmError::new(line, format!("invalid ldp/stp offset {off}")))?;
             let inst = match (mnem.as_str(), pre_idx, post_idx) {
                 ("stp", true, _) => encode::stp64_pre(rt1, rt2, base, poff),

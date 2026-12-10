@@ -385,3 +385,58 @@ fn test_e2e_macos_obsidian_jit_artifact_with_data_and_host_callback() {
         assert_eq!(step_fn(-10), 18);
     }
 }
+
+/// `LDP`/`STP` fusion must not narrow stack offsets to 16 bits: in a frame over 64 KiB, an
+/// offset such as `0xff78` used to wrap to `-0x88` and touch memory below `sp`.
+#[test]
+fn test_e2e_macos_jit_pair_fusion_in_frames_over_64k() {
+    let target = ir::Target::aarch64_macos();
+    let offsets: Vec<i32> = (64_960..66_096).step_by(8).collect();
+
+    // `fused_loads`: plain stores (b at +8 first, so they can't pair), then a fused `ldp`.
+    // `fused_stores`: a fused `stp`, then plain loads (+8 first, so they can't pair).
+    for fuse_loads in [true, false] {
+        let mut f = ir::Function::export(
+            if fuse_loads { "fused_loads" } else { "fused_stores" },
+            &[ir::Type::I64, ir::Type::I64],
+            &[ir::Type::I64],
+        );
+        let [v_a, v_b] = f.params();
+        let slot = f.stack_slot(70_000, 16);
+        let mut acc = f.i64_const(0);
+        for &off in &offsets {
+            let p = f.ptr_add_imm(slot, off);
+            let (x, y) = if fuse_loads {
+                f.i64_store(p, v_b, 8);
+                f.i64_store(p, v_a, 0);
+                let x = f.i64_load(p, 0);
+                let y = f.i64_load(p, 8);
+                (x, y)
+            } else {
+                f.i64_store(p, v_a, 0);
+                f.i64_store(p, v_b, 8);
+                let y = f.i64_load(p, 8);
+                let x = f.i64_load(p, 0);
+                (x, y)
+            };
+            // acc = acc * 3 + x - y: any value read from the wrong place changes the result.
+            let three = f.i64_const(3);
+            let t = f.i64_mul(acc, three);
+            let t = f.i64_add(t, x);
+            acc = f.i64_sub(t, y);
+        }
+        f.ret(&[acc]);
+
+        let compiled = codegen_aarch64::compile_function(target, &f);
+        let (a, b) = (1_000_003_i64, 7_i64);
+        let mut want = 0_i64;
+        for _ in &offsets {
+            want = want.wrapping_mul(3).wrapping_add(a).wrapping_sub(b);
+        }
+        unsafe {
+            let jit_buf = JitBuffer::new(&compiled.code);
+            let run: unsafe extern "C" fn(i64, i64) -> i64 = core::mem::transmute(jit_buf.ptr);
+            assert_eq!(run(a, b), want, "fuse_loads = {fuse_loads}");
+        }
+    }
+}
