@@ -86,6 +86,48 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
         None
     };
     let _ = next_synth_sym;
+    // Compile every function the module defines up front: they're
+    // independent, so with the `parallel` feature this runs on several
+    // threads. The loop below places them in symbol order as before.
+    let defined: Vec<usize> = module
+        .symbols
+        .iter()
+        .filter_map(|(_, kind)| match *kind {
+            ir::SymKind::Function(idx) => {
+                let func = &module.functions[idx];
+                let defines = func.linkage != ir::Linkage::Extern
+                    && !func.blocks.is_empty()
+                    && !func.blocks[0].insts.is_empty();
+                defines.then_some(idx)
+            }
+            _ => None,
+        })
+        .collect();
+    // Calls take the callee's parameter attributes from the module; that
+    // reads `Module`, which isn't `Sync`, so it happens here first.
+    let patched: Vec<Option<ir::Function>> =
+        defined.iter().map(|&idx| attach_module_call_attrs(module, &module.functions[idx])).collect();
+    let functions = &module.functions;
+    let target = module.target;
+    let (sym_uses_got, sym_is_tls) = (&sym_uses_got, &sym_is_tls);
+    let compile_one = |k: usize| {
+        let func = patched[k].as_ref().unwrap_or(&functions[defined[k]]);
+        compile_function_with_info(
+            target,
+            func,
+            sym_uses_got,
+            sym_is_tls,
+            tls_index_sym,
+            unwind_resume_sym,
+            emutls_get_addr_sym,
+        )
+    };
+    let order: Vec<usize> = (0..defined.len()).collect();
+    let mut precompiled: Vec<Option<CompiledFunction>> = (0..functions.len()).map(|_| None).collect();
+    for (k, compiled) in crate::lower::par::map(&order, |&k| compile_one(k), |&k| functions[defined[k]].insts.len()) {
+        precompiled[defined[k]] = Some(compiled);
+    }
+
     let mut deferred_emutls_templates: Vec<(ir::Sym, alloc::string::String, u32, Vec<u8>, Vec<ir::DataReloc>)> =
         Vec::new();
 
@@ -297,17 +339,18 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
                 {
                     art.declare_import(name);
                 } else {
-                    let patched_fn = attach_module_call_attrs(module, func);
-                    let func_ref = patched_fn.as_ref().unwrap_or(func);
-                    let compiled = compile_function_with_info(
-                        module.target,
-                        func_ref,
-                        &sym_uses_got,
-                        &sym_is_tls,
-                        tls_index_sym,
-                        unwind_resume_sym,
-                        emutls_get_addr_sym,
-                    );
+                    let compiled = precompiled[idx].take().unwrap_or_else(|| {
+                        let patched_fn = attach_module_call_attrs(module, func);
+                        compile_function_with_info(
+                            module.target,
+                            patched_fn.as_ref().unwrap_or(func),
+                            sym_uses_got,
+                            sym_is_tls,
+                            tls_index_sym,
+                            unwind_resume_sym,
+                            emutls_get_addr_sym,
+                        )
+                    });
                     let opt_size = func.attrs.opt.is_size();
                     let has_loop = compute_loop_headers(func).iter().any(|&h| h);
                     let default_align = if !opt_size && has_loop && !func.attrs.no_prologue { 16 } else { 4 };

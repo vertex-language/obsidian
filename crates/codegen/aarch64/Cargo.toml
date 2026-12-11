@@ -11,3 +11,7 @@ obsidian-abi.workspace = true
 obsidian-regalloc.workspace = true
 obsidian-obj.workspace = true
 obsidian-isa-aarch64.workspace = true
+
+[features]
+# Compile a module's functions on several threads (needs std).
+parallel = []

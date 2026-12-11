@@ -2,6 +2,8 @@
 #![doc = include_str!("../README.md")]
 
 extern crate alloc;
+#[cfg(feature = "parallel")]
+extern crate std;
 
 pub mod lower;
 

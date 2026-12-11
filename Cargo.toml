@@ -37,6 +37,8 @@ obsidian-jit.workspace = true
 
 [features]
 jit = ["dep:obsidian-jit"]
+# Compile a module's functions on several threads (needs std).
+parallel = ["obsidian-codegen-aarch64/parallel"]
 
 [workspace]
 members = [

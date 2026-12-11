@@ -10,6 +10,7 @@ mod helpers;
 mod i128;
 mod mem;
 mod module;
+pub(crate) mod par;
 
 pub use module::compile_module;
 
