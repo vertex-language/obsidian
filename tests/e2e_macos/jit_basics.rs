@@ -440,3 +440,50 @@ fn test_e2e_macos_jit_pair_fusion_in_frames_over_64k() {
         }
     }
 }
+
+/// The frame pointer `x29` a callback reads.
+static mut CALLBACK_FRAMES: [u64; 2] = [0; 2];
+
+/// Reads its own `x29`, then the frame record it points at: the caller's
+/// `x29`, which a JIT function with a frame must have set up.
+extern "C" fn read_frame_chain() -> i64 {
+    unsafe {
+        let fp0: u64;
+        core::arch::asm!("mov {}, x29", out(reg) fp0);
+        let fp1 = *(fp0 as *const u64);
+        let fp2 = *(fp1 as *const u64);
+        CALLBACK_FRAMES = [fp1, fp2];
+    }
+    7
+}
+
+/// A function with a frame points `x29` at its frame record, so the chain
+/// from a callee leads through it to its caller; and a function that moves
+/// SP with `stack.alloc_dyn` still restores it from there.
+#[test]
+fn test_e2e_macos_jit_frame_pointer_chain() {
+    let target = ir::Target::aarch64_macos();
+    let mut f = ir::Function::export("calls_back", &[ir::Type::Ptr, ir::Type::I64], &[ir::Type::I64]);
+    let [cb, n] = f.params();
+    // `n` lives across the call (a callee-saved register), and the buffer
+    // moves SP below the frame.
+    let size = f.i64_const(64);
+    let buf = f.stack_alloc_dyn(size, 16);
+    f.i64_store(buf, n, 0);
+    let r = f.call_indirect(cb, &[], ir::Type::I64);
+    let back = f.i64_load(buf, 0);
+    let sum = f.i64_add(r, back);
+    let total = f.i64_add(sum, n);
+    f.ret(&[total]);
+    let compiled = codegen_aarch64::compile_function(target, &f);
+    unsafe {
+        let jit = JitBuffer::new(&compiled.code);
+        let run: unsafe extern "C" fn(extern "C" fn() -> i64, i64) -> i64 = core::mem::transmute(jit.ptr);
+        let caller_fp: u64;
+        core::arch::asm!("mov {}, x29", out(reg) caller_fp);
+        assert_eq!(run(read_frame_chain, 100), 207);
+        let [jit_fp, next] = CALLBACK_FRAMES;
+        assert_ne!(jit_fp, caller_fp, "the JIT function didn't set up x29");
+        assert_eq!(next, caller_fp, "the JIT function's frame record doesn't lead to its caller");
+    }
+}

@@ -144,6 +144,9 @@ fn compile_function_with_info(
             total_stack_alloc += 16;
             unwind_saved_regs.push((29, -16));
             unwind_saved_regs.push((30, -8));
+            // `mov x29, sp`: x29 points at the frame record (the saved x29
+            // and x30), so debuggers and crash reports can walk the stack.
+            emit(&mut code, encode::mov_gpr_sp(Gpr::FP));
         }
         let neg16 = PairOffset7::try_new_64(-16).unwrap();
         for pair in saved_gprs.chunks(2) {
@@ -168,10 +171,6 @@ fn compile_function_with_info(
         for (vi, &vreg) in saved_vecs.iter().enumerate() {
             let sp_off = ra.sp_offset_for_local(ra.vec_save_local_offset + (vi as u32) * 8);
             emit_aarch64_fp_store(&mut code, vreg, GprOrSp::Sp, sp_off, ir::Type::F64);
-        }
-        if has_dyn_alloc {
-            // Anchor FP = SP after static frame so epilogue restores SP cleanly after `stack.alloc_dyn`:
-            emit(&mut code, encode::mov_gpr_sp(Gpr::FP));
         }
     }
     let prologue_size = code.len().min(u16::MAX as usize) as u16;

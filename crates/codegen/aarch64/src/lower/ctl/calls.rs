@@ -665,7 +665,9 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
             // Tear down caller's frame (preserving X0..X7, V0..V7, and X16!):
             if !func.attrs.no_prologue {
                 if has_dyn_alloc {
-                    emit(code, encode::mov_sp_gpr(Gpr::FP));
+                    // SP was below the frame by the saved pairs and locals.
+                    let below = 16 * saved_gprs.chunks(2).count() as u32 + ra.frame.sp_sub_bytes;
+                    emit_sp_from_fp(code, below);
                 }
                 for (vi, &vreg) in saved_vecs.iter().enumerate() {
                     let sp_off =

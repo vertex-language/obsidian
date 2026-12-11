@@ -124,6 +124,17 @@ pub(super) fn emit_sp_adjust(code: &mut Vec<u8>, is_sub: bool, bytes: u32) {
 }
 
 /// Computes `dst = base + offset` for any signed 32-bit `offset`, where `base` can be `SP` or a `Gpr`.
+/// `sp = x29 - below`: back to the SP the prologue left, from the frame
+/// record, after `stack.alloc_dyn` moved SP. Uses only `X17`.
+pub(super) fn emit_sp_from_fp(code: &mut Vec<u8>, below: u32) {
+    if below == 0 {
+        emit(code, encode::mov_sp_gpr(Gpr::FP));
+        return;
+    }
+    emit_base_plus_offset(code, Gpr::X17, GprOrSp::Gpr(Gpr::FP), -(below as i32));
+    emit(code, encode::mov_sp_gpr(Gpr::X17));
+}
+
 pub(super) fn emit_base_plus_offset(code: &mut Vec<u8>, dst: Gpr, base: GprOrSp, offset: i32) {
     let dst_sp = GprOrSp::Gpr(dst);
     if offset == 0 {
