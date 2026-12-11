@@ -77,9 +77,9 @@ fn test_e2e_macos_native_macho_executable_stdout_and_exit_code() {
     let _ = std::fs::remove_file(&exe_path);
 }
 
-#[test]
-fn test_e2e_macos_native_macho_multithreaded_tls() {
-    let target = ir::Target::aarch64_macos();
+/// Two TLS variables, a worker thread that reads and overwrites them, and a
+/// `main` that exits 42 if each thread saw its own copies.
+fn build_tls_module(target: ir::Target) -> ir::Module {
     let mut module = ir::Module::new("tls_mac", target);
 
     // Initialized TLS variable (`__DATA,__thread_data`) = 100
@@ -171,6 +171,39 @@ fn test_e2e_macos_native_macho_multithreaded_tls() {
     let exit_code = fn_main.select(ir::Type::I32, ok, c42, c1);
     fn_main.ret(&[exit_code]);
     module.add_function(fn_main);
+    module
+}
+
+/// An x86_64 object using thread-locals links: its `mov rdi, [rip + _v@TLVP]`
+/// carries `X86_64_RELOC_TLV`, which ld64 accepts. (This machine can't run
+/// the result without Rosetta.)
+#[test]
+fn test_e2e_macos_x86_64_macho_tls_links() {
+    let mut module = build_tls_module(ir::Target::x86_64_macos());
+    let macho_o = obsidian::compile_module_to_object_opt(&mut module, obsidian::opt::OptLevel::Default);
+    let tmp_dir = std::env::temp_dir();
+    let obj_path = tmp_dir.join(format!("obsidian_e2e_tls_x86_{}.o", std::process::id()));
+    let exe_path = tmp_dir.join(format!("obsidian_e2e_tls_x86_{}_bin", std::process::id()));
+    std::fs::write(&obj_path, &macho_o).expect("failed to write x86_64 TLS Mach-O .o");
+    let link = Command::new("cc")
+        .args(["-arch", "x86_64"])
+        .arg(&obj_path)
+        .arg("-o")
+        .arg(&exe_path)
+        .output()
+        .expect("failed to invoke cc linker");
+    let _ = std::fs::remove_file(&obj_path);
+    let _ = std::fs::remove_file(&exe_path);
+    assert!(
+        link.status.success(),
+        "x86_64 TLS Mach-O link failed: {}",
+        String::from_utf8_lossy(&link.stderr)
+    );
+}
+
+#[test]
+fn test_e2e_macos_native_macho_multithreaded_tls() {
+    let mut module = build_tls_module(ir::Target::aarch64_macos());
 
     let macho_o = obsidian::compile_module_to_object_opt(&mut module, obsidian::opt::OptLevel::Default);
     let tmp_dir = std::env::temp_dir();

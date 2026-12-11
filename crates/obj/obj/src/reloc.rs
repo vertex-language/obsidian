@@ -143,7 +143,7 @@ pub enum RelocKind {
     AArch64TlvpPageOff12Ldr64 = 12,
 
     /// Mach-O x86-64 RIP-relative TLV descriptor load (`MOV RDI, [RIP + sym@TLVP]`):
-    /// - Mach-O x86-64: `X86_64_RELOC_TLV` (5)
+    /// - Mach-O x86-64: `X86_64_RELOC_TLV` (9)
     X86TlvPcRel32 = 13,
 
     /// ELF x86-64 Initial-Exec GOT TP-offset (`ADD dst, [RIP + sym@GOTTPOFF]`):
