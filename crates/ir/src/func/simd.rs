@@ -106,7 +106,7 @@ impl Function {
             subop: lane as u8,
             flags: 0,
             use_count: 0,
-            aux16: c.0 as i16,
+            aux16: InstNode::aux_value(c),
             args: [a.0, b.0],
         })
     }
@@ -127,7 +127,7 @@ impl Function {
             subop,
             flags: 0,
             use_count: 0,
-            aux16: mask.0 as i16,
+            aux16: InstNode::aux_value(mask),
             args: [a.0, b.0],
         })
     }
@@ -265,7 +265,7 @@ impl Function {
                 subop: 0,
                 flags: 0,
                 use_count: 0,
-                aux16: carry_in.0 as i16,
+                aux16: InstNode::aux_value(carry_in),
                 args: [a.0, b.0],
             },
             Type::I1,
@@ -284,7 +284,7 @@ impl Function {
                 subop: 0,
                 flags: 0,
                 use_count: 0,
-                aux16: borrow_in.0 as i16,
+                aux16: InstNode::aux_value(borrow_in),
                 args: [a.0, b.0],
             },
             Type::I1,

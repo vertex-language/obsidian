@@ -117,7 +117,7 @@ fn make_expr_key(node: &obsidian_ir::InstNode, subst: &[Option<Value>]) -> Optio
         Opcode::Select => {
             arg0 = resolve_subst(arg0, subst);
             arg1 = resolve_subst(arg1, subst);
-            aux16 = resolve_subst(aux16 as u16 as u32, subst) as u16 as i16;
+            aux16 = obsidian_ir::InstNode::aux_value(Value(resolve_subst(aux16 as u16 as u32, subst)));
         }
         Opcode::Neg
         | Opcode::Not

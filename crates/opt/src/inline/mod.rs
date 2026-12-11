@@ -499,7 +499,7 @@ fn remap_node_operands(node: &mut InstNode, map: &[Value]) {
             node.args[0] = r(node.args[0]);
             node.args[1] = r(node.args[1]);
             if !node.has_inline_imm1() {
-                node.aux16 = r(node.aux16 as u16 as u32) as u16 as i16;
+                node.aux16 = InstNode::aux_value(Value(r(node.aux16 as u16 as u32)));
             }
         }
         Opcode::Select
@@ -511,7 +511,7 @@ fn remap_node_operands(node: &mut InstNode, map: &[Value]) {
         | Opcode::V128Bitselect => {
             node.args[0] = r(node.args[0]);
             node.args[1] = r(node.args[1]);
-            node.aux16 = r(node.aux16 as u16 as u32) as u16 as i16;
+            node.aux16 = InstNode::aux_value(Value(r(node.aux16 as u16 as u32)));
         }
         _ => {
             node.args[0] = r(node.args[0]);

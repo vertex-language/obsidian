@@ -176,7 +176,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: len.0 as i16,
+            aux16: InstNode::aux_value(len),
             args: [dst.0, src.0],
         });
     }
@@ -210,7 +210,7 @@ impl Function {
             subop: 1,
             flags: 0,
             use_count: 0,
-            aux16: len.0 as i16,
+            aux16: InstNode::aux_value(len),
             args: [dst.0, src.0],
         });
     }
@@ -226,7 +226,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: len.0 as i16,
+            aux16: InstNode::aux_value(len),
             args: [dst.0, byte_val.0],
         });
     }
@@ -320,7 +320,7 @@ impl Function {
                 subop: order as u8,
                 flags: 0,
                 use_count: 0,
-                aux16: desired.0 as i16,
+                aux16: InstNode::aux_value(desired),
                 args: [ptr.0, expected.0],
             },
             Type::I1,
@@ -490,7 +490,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: amt.0 as i16,
+            aux16: InstNode::aux_value(amt),
             args: [hi.0, lo.0],
         })
     }
@@ -506,7 +506,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: amt.0 as i16,
+            aux16: InstNode::aux_value(amt),
             args: [hi.0, lo.0],
         })
     }
@@ -522,7 +522,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: c.0 as i16,
+            aux16: InstNode::aux_value(c),
             args: [a.0, b.0],
         })
     }

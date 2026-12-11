@@ -291,7 +291,7 @@ impl Function {
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: cond.0 as i16,
+            aux16: InstNode::aux_value(cond),
             args: [if_true.0, if_false.0],
         })
     }

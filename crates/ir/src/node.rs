@@ -84,6 +84,21 @@ pub struct InstNode {
 const _: () = assert!(core::mem::size_of::<InstNode>() == 16);
 
 impl InstNode {
+    /// `v` as a third operand in `aux16` (read back as `aux16 as u16`).
+    /// Only `Value`s up to 65,535 fit; a larger one would wrap and name
+    /// another value, so this stops instead. Lifting the limit needs a side
+    /// table for large indices.
+    #[track_caller]
+    #[inline]
+    pub fn aux_value(v: Value) -> i16 {
+        assert!(
+            v.0 <= u16::MAX as u32,
+            "obsidian: value %{} is a third operand, but only values up to %65535 fit there; split the function",
+            v.0
+        );
+        v.0 as u16 as i16
+    }
+
     pub const TOMBSTONE: Self = Self {
         op: Opcode::Tombstone,
         ty: Type::Void,
@@ -261,4 +276,22 @@ pub struct BlockData {
     pub insts: Vec<Value>,
     /// Optional loop unroll hint (`[unroll(N)]`).
     pub unroll_hint: u8,
+}
+
+#[cfg(test)]
+mod aux_value_tests {
+    use super::*;
+
+    #[test]
+    fn values_up_to_65535_round_trip() {
+        for v in [0u32, 1, 32_767, 32_768, 65_535] {
+            assert_eq!(InstNode::aux_value(Value(v)) as u16 as u32, v);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only values up to %65535 fit")]
+    fn a_larger_value_stops_instead_of_wrapping() {
+        InstNode::aux_value(Value(65_536));
+    }
 }
