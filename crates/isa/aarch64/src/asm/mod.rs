@@ -379,3 +379,42 @@ fn unescape_asm_str(line: usize, s: &str) -> Result<String, AsmError> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::assemble;
+
+    fn word(src: &str) -> u32 {
+        let out = assemble(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        u32::from_le_bytes(out.bytes[..4].try_into().unwrap())
+    }
+
+    fn rejects(src: &str) {
+        assert!(assemble(src).is_err(), "`{src}` should be rejected");
+    }
+
+    #[test]
+    fn load_store_offsets_in_range() {
+        assert_eq!(word("ldur x0, [x1, #-256]"), 0xF850_0020);
+        assert_eq!(word("stur w2, [x3, #255]"), 0xB80F_F062);
+        assert_eq!(word("ldrb w0, [x1, #4095]"), 0x397F_FC20);
+        assert_eq!(word("ldrh w0, [x1, #8190]"), 0x797F_FC20);
+        assert_eq!(word("ldr x0, [x1, #32760]"), 0xF97F_FC20);
+        // Not a multiple of 8, so the unscaled form.
+        assert_eq!(word("ldr x0, [x1, #12]"), 0xF840_C020);
+    }
+
+    #[test]
+    fn load_store_offsets_out_of_range_are_errors() {
+        rejects("ldur x0, [x1, #256]");
+        rejects("stur x0, [x1, #-257]");
+        rejects("ldrb w0, [x1, #4096]");
+        rejects("strb w0, [x1, #-1]");
+        rejects("ldrh w0, [x1, #8192]");
+        rejects("ldrh w0, [x1, #3]");
+        rejects("ldr x0, [x1, #32768]");
+        rejects("str w0, [x1, #-300]");
+        rejects("ldr x0, [x1, #300]");
+        rejects("ldr x0, [x1, #16]!");
+    }
+}

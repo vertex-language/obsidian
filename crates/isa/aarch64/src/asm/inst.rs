@@ -535,40 +535,44 @@ pub(super) fn assemble_inst(
         "ldr" | "str" | "ldrb" | "strb" | "ldrh" | "strh" | "ldur" | "stur" => {
             let (rt, is32) = req_xzr(0)?;
             let mem_s = ops.get(1).copied().ok_or_else(|| AsmError::new(line, "missing mem operand"))?;
-            let (base, off, _) = parse_mem_addr(line, mem_s)?;
+            let (base, off, pre_idx) = parse_mem_addr(line, mem_s)?;
+            if pre_idx || ops.get(2).is_some() {
+                return Err(AsmError::new(line, format!("{mnem} with writeback is not supported")));
+            }
+            let bad = || AsmError::new(line, format!("{mnem} offset {off} out of range"));
+            // The scaled unsigned forms take a 12-bit multiple of the access
+            // size; the unscaled ones a signed 9-bit byte offset.
+            let scaled = |size: i32| -> Option<u16> {
+                (off >= 0 && off % size == 0 && off / size <= 0xFFF).then(|| (off / size) as u16)
+            };
+            let unscaled = || -> Option<i16> { (-256..=255).contains(&off).then_some(off as i16) };
+            let size = if is32 { 4 } else { 8 };
             let inst = match mnem.as_str() {
-                "ldrb" => encode::ldrb_uimm(rt, base, off as u16),
-                "strb" => encode::strb_uimm(rt, base, off as u16),
-                "ldrh" => encode::ldrh_uimm(rt, base, (off / 2) as u16),
-                "strh" => encode::strh_uimm(rt, base, (off / 2) as u16),
-                "ldur" => if is32 { encode::ldur32(rt, base, off as i16) } else { encode::ldur64(rt, base, off as i16) },
-                "stur" => if is32 { encode::stur32(rt, base, off as i16) } else { encode::stur64(rt, base, off as i16) },
-                "ldr" => {
-                    if is32 {
-                        if off >= 0 && (off % 4) == 0 {
-                            encode::ldr32_uimm(rt, base, (off / 4) as u16)
-                        } else {
-                            encode::ldur32(rt, base, off as i16)
-                        }
-                    } else if off >= 0 && (off % 8) == 0 {
-                        encode::ldr64_uimm(rt, base, (off / 8) as u16)
-                    } else {
-                        encode::ldur64(rt, base, off as i16)
+                "ldrb" => encode::ldrb_uimm(rt, base, scaled(1).ok_or_else(bad)?),
+                "strb" => encode::strb_uimm(rt, base, scaled(1).ok_or_else(bad)?),
+                "ldrh" => encode::ldrh_uimm(rt, base, scaled(2).ok_or_else(bad)?),
+                "strh" => encode::strh_uimm(rt, base, scaled(2).ok_or_else(bad)?),
+                "ldur" | "stur" => {
+                    let o = unscaled().ok_or_else(bad)?;
+                    match (mnem.as_str(), is32) {
+                        ("ldur", true) => encode::ldur32(rt, base, o),
+                        ("ldur", false) => encode::ldur64(rt, base, o),
+                        ("stur", true) => encode::stur32(rt, base, o),
+                        _ => encode::stur64(rt, base, o),
                     }
                 }
-                _ => {
-                    if is32 {
-                        if off >= 0 && (off % 4) == 0 {
-                            encode::str32_uimm(rt, base, (off / 4) as u16)
-                        } else {
-                            encode::stur32(rt, base, off as i16)
-                        }
-                    } else if off >= 0 && (off % 8) == 0 {
-                        encode::str64_uimm(rt, base, (off / 8) as u16)
-                    } else {
-                        encode::stur64(rt, base, off as i16)
-                    }
-                }
+                "ldr" => match (scaled(size), is32) {
+                    (Some(o), true) => encode::ldr32_uimm(rt, base, o),
+                    (Some(o), false) => encode::ldr64_uimm(rt, base, o),
+                    (None, true) => encode::ldur32(rt, base, unscaled().ok_or_else(bad)?),
+                    (None, false) => encode::ldur64(rt, base, unscaled().ok_or_else(bad)?),
+                },
+                _ => match (scaled(size), is32) {
+                    (Some(o), true) => encode::str32_uimm(rt, base, o),
+                    (Some(o), false) => encode::str64_uimm(rt, base, o),
+                    (None, true) => encode::stur32(rt, base, unscaled().ok_or_else(bad)?),
+                    (None, false) => encode::stur64(rt, base, unscaled().ok_or_else(bad)?),
+                },
             };
             emit_w(bytes, inst);
         }
