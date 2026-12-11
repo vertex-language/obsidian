@@ -28,7 +28,7 @@ pub(super) fn compute_folded_nodes(func: &ir::Function) -> Vec<bool> {
                     }
                 }
                 ir::Opcode::Select => {
-                    let cond = ir::Value(node.aux16 as u16 as u32);
+                    let cond = func.aux_value(&node);
                     if node.ty != ir::Type::I128
                         && func.insts[cond.index()].op == ir::Opcode::ICmp
                         && func.value_type(ir::Value(func.insts[cond.index()].args[0])) != ir::Type::I128

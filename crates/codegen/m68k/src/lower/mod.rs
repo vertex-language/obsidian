@@ -536,7 +536,7 @@ pub fn compile_function(target: ir::Target, func: &ir::Function) -> CompiledFunc
                 }
 
                 ir::Opcode::Select => {
-                    let cond = load_dreg(&mut code, &ra, ir::Value(node.aux16 as u32), SCRATCH_D);
+                    let cond = load_dreg(&mut code, &ra, func.aux_value(&node), SCRATCH_D);
                     let dst = dst_dreg(&ra, val, SCRATCH_D);
                     let f_d = load_dreg(&mut code, &ra, ir::Value(node.args[1]), SCRATCH_D);
                     if dst != f_d {

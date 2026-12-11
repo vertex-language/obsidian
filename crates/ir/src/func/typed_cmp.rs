@@ -285,13 +285,14 @@ impl Function {
         self.bump_use(cond);
         self.bump_use(if_true);
         self.bump_use(if_false);
+        let aux = self.encode_aux(cond);
         self.push_node(InstNode {
             op: Opcode::Select,
             ty,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(cond),
+            aux16: aux,
             args: [if_true.0, if_false.0],
         })
     }

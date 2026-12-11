@@ -122,7 +122,7 @@ pub fn visit_operands(func: &Function, node: &InstNode, mut f: impl FnMut(Value)
             f(Value(node.args[0]));
             f(Value(node.args[1]));
             if !node.has_inline_imm1() {
-                f(Value(node.aux16 as u16 as u32));
+                f(func.aux_value(&node));
             }
         }
         Opcode::Select
@@ -136,7 +136,7 @@ pub fn visit_operands(func: &Function, node: &InstNode, mut f: impl FnMut(Value)
         | Opcode::V128Bitselect => {
             f(Value(node.args[0]));
             f(Value(node.args[1]));
-            f(Value(node.aux16 as u16 as u32));
+            f(func.aux_value(&node));
         }
         Opcode::Call | Opcode::TailCall => {
             for &arg in &func.value_lists[node.args[1] as usize] {
@@ -334,10 +334,10 @@ pub fn apply_value_substitutions(func: &mut Function, subst: &[Option<Value>]) -
                         node_changed = true;
                     }
                     if !node.has_inline_imm1() {
-                        let old_aux = Value(node.aux16 as u16 as u32);
+                        let old_aux = func.aux_value(&node);
                         let n2 = resolve(old_aux);
-                        if n2 != old_aux && n2.0 <= u16::MAX as u32 {
-                            node.aux16 = n2.0 as u16 as i16;
+                        if n2 != old_aux {
+                            node.aux16 = func.encode_aux(n2);
                             node_changed = true;
                         }
                     }
@@ -361,10 +361,10 @@ pub fn apply_value_substitutions(func: &mut Function, subst: &[Option<Value>]) -
                         node.args[1] = n1.0;
                         node_changed = true;
                     }
-                    let old_aux = Value(node.aux16 as u16 as u32);
+                    let old_aux = func.aux_value(&node);
                     let n2 = resolve(old_aux);
-                    if n2 != old_aux && n2.0 <= u16::MAX as u32 {
-                        node.aux16 = n2.0 as u16 as i16;
+                    if n2 != old_aux {
+                        node.aux16 = func.encode_aux(n2);
                         node_changed = true;
                     }
                 }

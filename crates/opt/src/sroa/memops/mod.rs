@@ -210,7 +210,7 @@ pub(super) fn scalarize_stack_memops(func: &mut Function) -> usize {
                 }
                 Opcode::MemCopy => {
                     if !node.has_inline_imm1() {
-                        let len_idx = (node.aux16 as u16) as usize;
+                        let len_idx = func.aux_value(&node).index();
                         if let Some((root, _)) = ptr_origin.get(len_idx).copied().flatten() {
                             is_candidate[root] = false;
                         }
@@ -225,7 +225,7 @@ pub(super) fn scalarize_stack_memops(func: &mut Function) -> usize {
                     let const_len = if node.has_inline_imm1() {
                         Some((node.aux16 as u16) as u64)
                     } else {
-                        func.const_bits(Value(node.aux16 as u16 as u32))
+                        func.const_bits(func.aux_value(&node))
                     };
                     let Some(len_u64) = const_len.filter(|&l| l <= MAX_SCALARIZE_MEMOP_BYTES as u64)
                     else {
@@ -290,7 +290,7 @@ pub(super) fn scalarize_stack_memops(func: &mut Function) -> usize {
                         is_candidate[root] = false;
                     }
                     if !node.has_inline_imm1() {
-                        let len_idx = (node.aux16 as u16) as usize;
+                        let len_idx = func.aux_value(&node).index();
                         if let Some((root, _)) = ptr_origin.get(len_idx).copied().flatten() {
                             is_candidate[root] = false;
                         }
@@ -303,7 +303,7 @@ pub(super) fn scalarize_stack_memops(func: &mut Function) -> usize {
                     let const_len = if node.has_inline_imm1() {
                         Some((node.aux16 as u16) as u64)
                     } else {
-                        func.const_bits(Value(node.aux16 as u16 as u32))
+                        func.const_bits(func.aux_value(&node))
                     };
                     let Some(len_u64) = const_len.filter(|&l| l <= MAX_SCALARIZE_MEMOP_BYTES as u64)
                     else {

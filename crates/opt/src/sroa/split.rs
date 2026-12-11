@@ -180,10 +180,6 @@ pub(super) fn split_aggregate_slots(func: &mut Function) -> usize {
             continue;
         }
 
-        if func.insts.len() + fields.len() >= (u16::MAX as usize - 64) {
-            continue;
-        }
-
         fields.sort_by_key(|f| f.offset);
 
         let def_b = slot_block[root];

@@ -32,7 +32,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
             const MAX_UNROLLED_MEMOP_BYTES: usize = 128;
             let dst_val = ir::Value(node.args[0]);
             let src_val = ir::Value(node.args[1]);
-            let len_val = ir::Value(node.aux16 as u16 as u32);
+            let len_val = func.aux_value(&node);
             let allow_overlap = node.subop != 0;
             let const_len = if allow_overlap {
                 None
@@ -244,7 +244,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
             const MAX_UNROLLED_MEMOP_BYTES: usize = 128;
             let dst_val = ir::Value(node.args[0]);
             let byte_val = ir::Value(node.args[1]);
-            let len_val = ir::Value(node.aux16 as u16 as u32);
+            let len_val = func.aux_value(&node);
             let const_len = if node.has_inline_imm1() {
                 Some((node.aux16 as u16) as usize)
             } else {

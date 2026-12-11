@@ -134,7 +134,7 @@ impl Fx<'_, '_> {
         let const_len = if node.has_inline_imm1() {
             Some(u64::from(node.aux16 as u16))
         } else {
-            self.func.const_bits(ir::Value(node.aux16 as u16 as u32))
+            self.func.const_bits(self.func.aux_value(&node))
         };
         let tmp = self.reg(Rc::B16);
         if let Some(n) = const_len.filter(|&n| n <= 64) {
@@ -155,7 +155,7 @@ impl Fx<'_, '_> {
                 r
             }
             None => {
-                let lv = ir::Value(node.aux16 as u16 as u32);
+                let lv = self.func.aux_value(&node);
                 let l = self.val(lv)?;
                 self.widen64(l, self.ty_of(lv), false)
             }

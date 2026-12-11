@@ -14,6 +14,11 @@ use super::{
 };
 
 impl Function {
+    /// `aux16` as printed: a third operand's value number, else the raw field.
+    fn aux_shown(&self, node: &InstNode) -> u32 {
+        if node.has_aux_value() { self.aux_value(node).0 } else { node.aux16 as u16 as u32 }
+    }
+
     pub(super) fn fmt_inst(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -126,7 +131,7 @@ impl Function {
                             _ => lane_opt.map_or("v128", |l| l.vec_type().as_str()),
                         };
                         let (a, b) = (node.args[0], node.args[1]);
-                        let c = node.aux16 as u16;
+                        let c = self.aux_shown(node);
                         match node.op {
                             Opcode::V128Splat | Opcode::V128Bitmask | Opcode::V128ReduceAdd => {
                                 write!(f, "{vty}.{}.{lane} %v{a}", node.op.op_name())?;
@@ -173,7 +178,7 @@ impl Function {
                             node.op.op_name(),
                             node.args[0],
                             node.args[1],
-                            node.aux16 as u16
+                            self.aux_shown(node)
                         )?;
                     }
                     Opcode::FFma => {
@@ -183,7 +188,7 @@ impl Function {
                             node.ty.as_str(),
                             node.args[0],
                             node.args[1],
-                            node.aux16 as u16
+                            self.aux_shown(node)
                         )?;
                     }
                     Opcode::Select => {
@@ -191,7 +196,7 @@ impl Function {
                             f,
                             "{}.select %v{}, %v{}, %v{}",
                             node.ty.as_str(),
-                            node.aux16 as u16,
+                            self.aux_shown(node),
                             node.args[0],
                             node.args[1]
                         )?;
@@ -273,7 +278,7 @@ impl Function {
                             order,
                             node.args[0],
                             node.args[1],
-                            node.aux16 as u16
+                            self.aux_shown(node)
                         )?;
                     }
                     Opcode::AtomicRmw => {
@@ -323,7 +328,7 @@ impl Function {
                         }
                     }
                     Opcode::TargetIntrinsic => {
-                        let id = node.aux16 as u16;
+                        let id = node.aux16 as u16; // catalog id
                         let name = crate::intrinsics::lookup_by_id(id).map_or("intrinsic.invalid", |d| d.name);
                         f.write_str(name)?;
                         let args = &self.value_lists[node.args[0] as usize];
@@ -422,7 +427,7 @@ impl Function {
                                 "mem.copy %v{}, %v{}, {}",
                                 node.args[0],
                                 node.args[1],
-                                node.aux16 as u16
+                                self.aux_shown(node)
                             )?;
                         } else {
                             write!(
@@ -430,7 +435,7 @@ impl Function {
                                 "mem.copy %v{}, %v{}, %v{}",
                                 node.args[0],
                                 node.args[1],
-                                node.aux16 as u16
+                                self.aux_shown(node)
                             )?;
                         }
                     }
@@ -440,7 +445,7 @@ impl Function {
                             "mem.fill %v{}, %v{}, %v{}",
                             node.args[0],
                             node.args[1],
-                            node.aux16 as u16
+                            self.aux_shown(node)
                         )?;
                     }
                     Opcode::Br => {

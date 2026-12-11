@@ -358,7 +358,7 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
             };
             let hi_val = ir::Value(node.args[0]);
             let lo_val = ir::Value(node.args[1]);
-            let amt_val = ir::Value(node.aux16 as u16 as u32);
+            let amt_val = func.aux_value(&node);
             let dst = dst_gpr(ra, inst_val, Gpr::R10);
 
             let hi_r = load_val_gpr(code, func, ra, hi_val, Gpr::R10);
@@ -591,7 +591,7 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
         }
 
         ir::Opcode::Select => {
-            let cond_val = ir::Value(node.aux16 as u16 as u32);
+            let cond_val = func.aux_value(&node);
             let cond_node = func.insts[cond_val.index()];
 
             if matches!(node.ty, ir::Type::F32 | ir::Type::F64) {

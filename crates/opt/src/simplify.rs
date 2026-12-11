@@ -567,7 +567,7 @@ fn try_algebraic_identity(func: &Function, node: &obsidian_ir::InstNode) -> Opti
             }
         }
         Opcode::Select => {
-            let cond = Value(node.aux16 as u16 as u32);
+            let cond = func.aux_value(&node);
             let t_val = Value(node.args[0]);
             let f_val = Value(node.args[1]);
             if t_val == f_val {

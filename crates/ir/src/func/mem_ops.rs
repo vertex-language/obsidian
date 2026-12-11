@@ -170,13 +170,14 @@ impl Function {
         self.bump_use(dst);
         self.bump_use(src);
         self.bump_use(len);
+        let aux = self.encode_aux(len);
         self.push_node(InstNode {
             op: Opcode::MemCopy,
             ty: Type::Void,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(len),
+            aux16: aux,
             args: [dst.0, src.0],
         });
     }
@@ -204,13 +205,14 @@ impl Function {
         self.bump_use(dst);
         self.bump_use(src);
         self.bump_use(len);
+        let aux = self.encode_aux(len);
         self.push_node(InstNode {
             op: Opcode::MemCopy,
             ty: Type::Void,
             subop: 1,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(len),
+            aux16: aux,
             args: [dst.0, src.0],
         });
     }
@@ -220,13 +222,14 @@ impl Function {
         self.bump_use(dst);
         self.bump_use(byte_val);
         self.bump_use(len);
+        let aux = self.encode_aux(len);
         self.push_node(InstNode {
             op: Opcode::MemFill,
             ty: Type::Void,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(len),
+            aux16: aux,
             args: [dst.0, byte_val.0],
         });
     }
@@ -313,6 +316,7 @@ impl Function {
         self.bump_use(ptr);
         self.bump_use(expected);
         self.bump_use(desired);
+        let aux = self.encode_aux(desired);
         self.push_two_result_node(
             InstNode {
                 op: Opcode::AtomicCas,
@@ -320,7 +324,7 @@ impl Function {
                 subop: order as u8,
                 flags: 0,
                 use_count: 0,
-                aux16: InstNode::aux_value(desired),
+                aux16: aux,
                 args: [ptr.0, expected.0],
             },
             Type::I1,
@@ -484,13 +488,14 @@ impl Function {
         self.bump_use(hi);
         self.bump_use(lo);
         self.bump_use(amt);
+        let aux = self.encode_aux(amt);
         self.push_node(InstNode {
             op: Opcode::Fshl,
             ty,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(amt),
+            aux16: aux,
             args: [hi.0, lo.0],
         })
     }
@@ -500,13 +505,14 @@ impl Function {
         self.bump_use(hi);
         self.bump_use(lo);
         self.bump_use(amt);
+        let aux = self.encode_aux(amt);
         self.push_node(InstNode {
             op: Opcode::Fshr,
             ty,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(amt),
+            aux16: aux,
             args: [hi.0, lo.0],
         })
     }
@@ -516,13 +522,14 @@ impl Function {
         self.bump_use(a);
         self.bump_use(b);
         self.bump_use(c);
+        let aux = self.encode_aux(c);
         self.push_node(InstNode {
             op: Opcode::FFma,
             ty,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(c),
+            aux16: aux,
             args: [a.0, b.0],
         })
     }

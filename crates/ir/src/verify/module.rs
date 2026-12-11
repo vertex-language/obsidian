@@ -244,7 +244,9 @@ pub(super) fn for_each_operand_checked(func: &Function, node: &InstNode, mut f: 
             f(Value(node.args[0]));
             f(Value(node.args[1]));
             if !node.has_inline_imm1() {
-                f(Value(node.aux16 as u16 as u32));
+                if let Some(v) = func.try_aux_value(node) {
+                    f(v);
+                }
             }
         }
         Opcode::Select
@@ -258,7 +260,9 @@ pub(super) fn for_each_operand_checked(func: &Function, node: &InstNode, mut f: 
         | Opcode::V128Bitselect => {
             f(Value(node.args[0]));
             f(Value(node.args[1]));
-            f(Value(node.aux16 as u16 as u32));
+            if let Some(v) = func.try_aux_value(node) {
+                    f(v);
+                }
         }
         Opcode::Call | Opcode::TailCall => {
             if let Some(list) = func.value_lists.get(node.args[1] as usize) {

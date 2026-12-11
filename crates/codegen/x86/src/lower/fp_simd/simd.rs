@@ -207,7 +207,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
             let lane = ir::SimdLane::from_raw(node.subop).unwrap_or(ir::SimdLane::F32x4);
             let va = load_val_xmm(code, func, ra, ir::Value(node.args[0]), fp_scratch0, Gpr::R10);
             let vb = load_val_xmm(code, func, ra, ir::Value(node.args[1]), fp_scratch1, Gpr::R11);
-            let vc_val = ir::Value(node.aux16 as u16 as u32);
+            let vc_val = func.aux_value(&node);
             let dst = dst_xmm(ra, inst_val, fp_scratch0);
             if va != fp_scratch0 {
                 emit(code, encode::movaps_rr(fp_scratch0, va));
@@ -248,7 +248,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
             // `pandn dst, src` computes `(!dst) & src`!
             let va = load_val_xmm(code, func, ra, ir::Value(node.args[0]), fp_scratch0, Gpr::R10);
             let vb = load_val_xmm(code, func, ra, ir::Value(node.args[1]), fp_scratch1, Gpr::R11);
-            let mask_val = ir::Value(node.aux16 as u16 as u32);
+            let mask_val = func.aux_value(&node);
             let dst = dst_xmm(ra, inst_val, fp_scratch0);
             // Save `b` if spilled or in scratch1; compute `t0 = a & mask`, `t1 = (~mask) & b`, `t0 |= t1`:
             if va != fp_scratch0 {

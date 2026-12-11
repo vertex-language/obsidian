@@ -14,6 +14,20 @@ pub(super) fn check_instruction(
 ) {
     let val_ty = |v: Value| -> Option<Type> { func.insts.get(v.index()).map(|n| n.ty) };
 
+    if node.has_aux_value() && func.try_aux_value(node).is_none() {
+        errors.push(VerifyError::func_err(
+            func,
+            Some(bb),
+            Some(inst_val),
+            format!(
+                "third operand names wide slot {}, but the function has {}",
+                node.aux16 as u16 as u32 - InstNode::AUX_WIDE_BASE,
+                func.wide_aux.len()
+            ),
+        ));
+        return;
+    }
+
     match node.op {
         Opcode::Const => {
             if (node.flags & InstFlags::CONST_POOL64) != 0
@@ -153,7 +167,7 @@ pub(super) fn check_instruction(
             }
         }
         Opcode::Select => {
-            let cond = Value(node.aux16 as u16 as u32);
+            let cond = func.aux_value(node);
             if let Some(ct) = val_ty(cond) {
                 if ct != Type::I1 {
                     errors.push(VerifyError::func_err(
@@ -533,7 +547,7 @@ pub(super) fn check_instruction(
             };
             let elem = lane.elem_type();
             let vec_arg = |v: u32| val_ty(Value(v)) == Some(vty);
-            let (a, b, c) = (node.args[0], node.args[1], node.aux16 as u16 as u32);
+            let (a, b, c) = (node.args[0], node.args[1], func.aux_value(node).0);
             let (want_ty, vec_args): (Type, &[u32]) = match node.op {
                 Opcode::V128Splat => (vty, &[]),
                 Opcode::V128ExtractLane => (elem, &[a]),

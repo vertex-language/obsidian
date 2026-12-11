@@ -345,7 +345,7 @@ fn eval_inst(
             None => Lattice::Overdefined,
         }
     } else if node.op == Opcode::Select {
-        let cond_v = Value(node.aux16 as u16 as u32);
+        let cond_v = func.aux_value(&node);
         let t_v = Value(node.args[0]);
         let f_v = Value(node.args[1]);
         match lattice.get(cond_v.index()).copied().unwrap_or(Lattice::Overdefined) {

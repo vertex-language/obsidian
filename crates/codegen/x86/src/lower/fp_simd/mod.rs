@@ -313,7 +313,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
         ir::Opcode::FFma => {
             let va = load_val_xmm(code, func, ra, ir::Value(node.args[0]), fp_scratch0, Gpr::R10);
             let vb = load_val_xmm(code, func, ra, ir::Value(node.args[1]), fp_scratch1, Gpr::R11);
-            let vc_val = ir::Value(node.aux16 as u16 as u32);
+            let vc_val = func.aux_value(&node);
             let dst = dst_xmm(ra, inst_val, fp_scratch0);
             // Copy `va` into `fp_scratch0`, multiply by `vb`, add `vc` (or FMA3 `vfmadd213`):
             if va != fp_scratch0 {

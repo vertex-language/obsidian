@@ -237,7 +237,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
         ir::Opcode::FFma => {
             let va = load_val_vec(code, func, ra, ir::Value(node.args[0]), VecReg::V16, Gpr::X16);
             let vb = load_val_vec(code, func, ra, ir::Value(node.args[1]), VecReg::V17, Gpr::X17);
-            let vc_val = ir::Value(node.aux16 as u16 as u32);
+            let vc_val = func.aux_value(&node);
             let vc = if let Some(r) = ra.loc(vc_val).as_aarch64_vec() {
                 r
             } else {
@@ -466,7 +466,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
             let lane = ir::SimdLane::from_raw(node.subop).unwrap_or(ir::SimdLane::F32x4);
             let va = load_val_vec(code, func, ra, ir::Value(node.args[0]), VecReg::V16, Gpr::X16);
             let vb = load_val_vec(code, func, ra, ir::Value(node.args[1]), VecReg::V17, Gpr::X17);
-            let vc_val = ir::Value(node.aux16 as u16 as u32);
+            let vc_val = func.aux_value(&node);
             let dst = dst_vec(ra, inst_val, VecReg::V16);
             // Ensure `va` and `vb` aren't clobbered when loading `vc` into `dst`:
             let eff_a = if dst == va {
@@ -497,7 +497,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
             // `(a & mask) | (b & ~mask)` -> ARM64 `BSL Vd, Vn, Vm` where Vd starts as `mask`!
             let va = load_val_vec(code, func, ra, ir::Value(node.args[0]), VecReg::V16, Gpr::X16);
             let vb = load_val_vec(code, func, ra, ir::Value(node.args[1]), VecReg::V17, Gpr::X17);
-            let mask_val = ir::Value(node.aux16 as u16 as u32);
+            let mask_val = func.aux_value(&node);
             let dst = dst_vec(ra, inst_val, VecReg::V16);
             let eff_a = if dst == va {
                 emit(code, encode::mov_v16b(VecReg::V16, va));

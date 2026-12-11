@@ -463,7 +463,7 @@ pub fn compile_function(target: ir::Target, func: &ir::Function) -> CompiledFunc
                 }
 
                 ir::Opcode::Select => {
-                    let cond = load_gpr(&mut code, &ra, ir::Value(node.aux16 as u32), SCRATCH0, frame_base_off);
+                    let cond = load_gpr(&mut code, &ra, func.aux_value(&node), SCRATCH0, frame_base_off);
                     let t_r = load_gpr(&mut code, &ra, ir::Value(node.args[0]), SCRATCH1, frame_base_off);
                     let dst = dst_gpr(&ra, val, SCRATCH0);
                     emit(&mut code, encode::cghi(cond, 0));

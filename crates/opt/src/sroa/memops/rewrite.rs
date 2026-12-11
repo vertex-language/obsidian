@@ -16,12 +16,6 @@ pub(super) fn rewrite_memops(
     slot_fields: &[Vec<FieldSlice>],
 ) -> usize {
     let n_blocks = func.blocks.len();
-    // Guard against Value index overflow:
-    let estimated_new = active_ops.len() * 48;
-    if func.insts.len() + estimated_new >= (u16::MAX as usize - 128) {
-        return 0;
-    }
-
     // Build replacement instruction sequences keyed by original `inst: Value`:
     let mut replacements: Vec<(usize, Value, Vec<Value>)> = Vec::with_capacity(active_ops.len());
     let has_locs = !func.locs.is_empty();

@@ -100,13 +100,14 @@ impl Function {
         self.bump_use(a);
         self.bump_use(b);
         self.bump_use(c);
+        let aux = self.encode_aux(c);
         self.push_node(InstNode {
             op: Opcode::V128Fma,
             ty: lane.vec_type(),
             subop: lane as u8,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(c),
+            aux16: aux,
             args: [a.0, b.0],
         })
     }
@@ -121,13 +122,14 @@ impl Function {
             Type::V64 => SimdLane::I8x8 as u8,
             _ => SimdLane::I8x16 as u8,
         };
+        let aux = self.encode_aux(mask);
         self.push_node(InstNode {
             op: Opcode::V128Bitselect,
             ty,
             subop,
             flags: 0,
             use_count: 0,
-            aux16: InstNode::aux_value(mask),
+            aux16: aux,
             args: [a.0, b.0],
         })
     }
@@ -258,6 +260,7 @@ impl Function {
         self.bump_use(a);
         self.bump_use(b);
         self.bump_use(carry_in);
+        let aux = self.encode_aux(carry_in);
         self.push_two_result_node(
             InstNode {
                 op: Opcode::AddCarry,
@@ -265,7 +268,7 @@ impl Function {
                 subop: 0,
                 flags: 0,
                 use_count: 0,
-                aux16: InstNode::aux_value(carry_in),
+                aux16: aux,
                 args: [a.0, b.0],
             },
             Type::I1,
@@ -277,6 +280,7 @@ impl Function {
         self.bump_use(a);
         self.bump_use(b);
         self.bump_use(borrow_in);
+        let aux = self.encode_aux(borrow_in);
         self.push_two_result_node(
             InstNode {
                 op: Opcode::SubBorrow,
@@ -284,7 +288,7 @@ impl Function {
                 subop: 0,
                 flags: 0,
                 use_count: 0,
-                aux16: InstNode::aux_value(borrow_in),
+                aux16: aux,
                 args: [a.0, b.0],
             },
             Type::I1,

@@ -588,7 +588,7 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
             let lhs = normalize_subword_x86(code, Gpr::R10, lhs_r, node.ty, false);
             let rhs_r = load_val_gpr(code, func, ra, ir::Value(node.args[1]), Gpr::R11);
             let rhs = normalize_subword_x86(code, Gpr::R11, rhs_r, node.ty, false);
-            let carry_val = ir::Value(node.aux16 as u16 as u32);
+            let carry_val = func.aux_value(&node);
             let res_dst = dst_gpr(ra, inst_val, Gpr::R10);
             let carry_proj = ir::Value(inst_val.0 + 1);
             let carry_dst = dst_gpr(ra, carry_proj, Gpr::R11);

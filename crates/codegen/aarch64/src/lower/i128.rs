@@ -550,7 +550,7 @@ pub(super) fn emit_i128_inst(
         }
 
         ir::Opcode::Select => {
-            let cond_val = ir::Value(node.aux16 as u16 as u32);
+            let cond_val = func.aux_value(&node);
             let t_val = ir::Value(node.args[0]);
             let f_val = ir::Value(node.args[1]);
             let cond_r = load_val_gpr(code, func, ra, cond_val, Gpr::X16);

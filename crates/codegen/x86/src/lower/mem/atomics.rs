@@ -121,7 +121,7 @@ pub(super) fn lower_atomic(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
         ir::Opcode::AtomicCas => {
             let ptr_val = ir::Value(node.args[0]);
             let exp_val = ir::Value(node.args[1]);
-            let des_val = ir::Value(node.aux16 as u16 as u32);
+            let des_val = func.aux_value(&node);
             if node.ty == ir::Type::I128 {
                 let ptr_reg = load_val_gpr(code, func, ra, ptr_val, Gpr::R10);
                 if ptr_reg != Gpr::R10 {

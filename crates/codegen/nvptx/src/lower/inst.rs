@@ -217,7 +217,7 @@ impl Fx<'_, '_> {
                 self.op(format!("setp.{cc}.{ft} {r}, {a}, {b}"));
             }
             O::Select => {
-                let c = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let c = self.val(self.func.aux_value(&node))?;
                 let x = self.val(a0)?;
                 let y = self.val(a1)?;
                 let r = self.defnew(v)?;
@@ -340,7 +340,7 @@ impl Fx<'_, '_> {
             O::FFma => {
                 let a = self.val(a0)?;
                 let b = self.val(a1)?;
-                let c = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let c = self.val(self.func.aux_value(&node))?;
                 let r = self.defnew(v)?;
                 self.op(format!("fma.rn.{} {r}, {a}, {b}, {c}", fty(t)));
             }

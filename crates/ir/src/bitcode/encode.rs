@@ -511,5 +511,11 @@ fn encode_function(w: &mut Writer, func: &Function) {
         w.write_uvarint(call_val.0 as u64);
         w.write_param_attrs(pattrs);
     }
+
+    // Third operands past `aux16`'s inline range (v5):
+    w.write_uvarint(func.wide_aux.len() as u64);
+    for &v in &func.wide_aux {
+        w.write_uvarint(v as u64);
+    }
 }
 

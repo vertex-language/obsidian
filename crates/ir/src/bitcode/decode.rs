@@ -654,6 +654,20 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
         call_param_attrs.push((v, pa));
     }
 
+    let mut wide_aux = Vec::new();
+    let mut wide_aux_slots = alloc::collections::BTreeMap::new();
+    if r.version >= 5 {
+        let n = r.read_usize()?;
+        if n > crate::node::InstNode::AUX_WIDE_BASE as usize {
+            return Err(r.err(format!("{n} wide third operands; at most 32768 fit")));
+        }
+        for slot in 0..n {
+            let v = r.read_uvarint()? as u32;
+            wide_aux.push(v);
+            wide_aux_slots.entry(v).or_insert(slot as u16);
+        }
+    }
+
     Ok(Function {
         name,
         linkage,
@@ -673,6 +687,8 @@ fn decode_function(r: &mut Reader<'_>) -> Result<Function, BitcodeError> {
         locs,
         active_loc,
         call_param_attrs,
+        wide_aux,
+        wide_aux_slots,
     })
 }
 

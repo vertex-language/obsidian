@@ -26,9 +26,9 @@ pub use crate::bitcode::encode::encode_bitcode;
 pub const BITCODE_MAGIC: [u8; 4] = *b"OBSB";
 
 /// Current `.obsbc` binary bitcode format version.
-/// v2 adds `Target::os_version`, `FnAttrs::kernel` and `SymAttrs::space`; v3 adds `Target::gpu`.
-/// Older streams still decode.
-pub const BITCODE_VERSION: u16 = 4;
+/// v2 adds `Target::os_version`, `FnAttrs::kernel` and `SymAttrs::space`; v3 adds `Target::gpu`;
+/// v5 adds each function's `wide_aux` table. Older streams still decode.
+pub const BITCODE_VERSION: u16 = 5;
 
 /// Error returned when decoding malformed or unsupported `.obsbc` binary bitcode.
 #[derive(Clone, Debug, Eq, PartialEq)]

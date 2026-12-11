@@ -75,7 +75,7 @@ impl Fx<'_, '_> {
                     let i64t = self.int(64);
                     self.cx.m.const_int(i64t, i64::from(node.aux16 as u16))
                 } else {
-                    let l = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                    let l = self.val(self.func.aux_value(&node))?;
                     let i64t = self.int(64);
                     let lt = self.vty(l);
                     if lt == i64t { l } else { self.cast(Op::ZExt, i64t, l) }
@@ -360,7 +360,7 @@ impl Fx<'_, '_> {
         let (x, y) = match node.op {
             O::AddCarry | O::SubBorrow => {
                 // The carry (borrow) out of either step: a ± b, then ± (carry_in & 1).
-                let cin = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let cin = self.val(self.func.aux_value(&node))?;
                 let cin = self.fit_int(cin, ty);
                 let one = self.int_const(t, 1)?;
                 let cin = self.bin(Op::And, ty, cin, one);
@@ -526,7 +526,7 @@ impl Fx<'_, '_> {
             _ => {
                 // compare-exchange: `expected` goes through thread memory.
                 let expected = self.val(ir::Value(node.args[1]))?;
-                let desired = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let desired = self.val(self.func.aux_value(&node))?;
                 let pt = self.cx.m.ptr(i32t, THREAD);
                 let mut a = Inst::new(Op::Alloca, pt, Vec::new());
                 a.elem = Some(i32t);

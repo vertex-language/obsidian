@@ -49,6 +49,11 @@ pub struct Function {
     pub active_loc: SourceLoc,
     /// Optional per-call-site parameter ABI attributes (`(call_inst_val, param_attrs)`).
     pub call_param_attrs: Vec<(Value, Vec<ParamAttr>)>,
+    /// Third operands too large for `aux16` (`InstNode::AUX_WIDE_BASE` and
+    /// up), each once: `aux16 = 0x8000 + slot`.
+    pub wide_aux: Vec<u32>,
+    /// `wide_aux` by value, to reuse a slot.
+    pub wide_aux_slots: alloc::collections::BTreeMap<u32, u16>,
 }
 
 impl Function {
@@ -81,12 +86,63 @@ impl Function {
             locs: Vec::new(),
             active_loc: SourceLoc::NONE,
             call_param_attrs: Vec::new(),
+            wide_aux: Vec::new(),
+            wide_aux_slots: alloc::collections::BTreeMap::new(),
         };
 
         let entry = func.new_block("entry", params);
         debug_assert_eq!(entry, Block::ENTRY);
         func.current_block = Block::ENTRY;
         func
+    }
+
+    /// The third operand `node` (an instruction of this function) keeps in
+    /// `aux16`. For a node without one (`InstNode::has_aux_value` is false,
+    /// such as a constant-length `mem.copy`) this is just the raw field.
+    #[inline]
+    pub fn aux_value(&self, node: &InstNode) -> Value {
+        let raw = node.aux16 as u16 as u32;
+        if raw < InstNode::AUX_WIDE_BASE || !node.has_aux_value() {
+            Value(raw)
+        } else {
+            Value(self.wide_aux[(raw - InstNode::AUX_WIDE_BASE) as usize])
+        }
+    }
+
+    /// `aux_value`, or `None` if `aux16` names a `wide_aux` slot that
+    /// doesn't exist (for the verifier).
+    pub fn try_aux_value(&self, node: &InstNode) -> Option<Value> {
+        let raw = node.aux16 as u16 as u32;
+        if raw < InstNode::AUX_WIDE_BASE || !node.has_aux_value() {
+            Some(Value(raw))
+        } else {
+            self.wide_aux.get((raw - InstNode::AUX_WIDE_BASE) as usize).map(|&v| Value(v))
+        }
+    }
+
+    /// `v` encoded for an `aux16` third operand in this function: the value
+    /// itself below `0x8000`, else a `wide_aux` slot (shared by every use of
+    /// `v`, so equal `aux16`s still mean equal values).
+    #[track_caller]
+    pub fn encode_aux(&mut self, v: Value) -> i16 {
+        if v.0 < InstNode::AUX_WIDE_BASE {
+            return v.0 as u16 as i16;
+        }
+        let slot = match self.wide_aux_slots.get(&v.0) {
+            Some(&slot) => slot,
+            None => {
+                let slot = self.wide_aux.len();
+                assert!(
+                    slot < InstNode::AUX_WIDE_BASE as usize,
+                    "obsidian: `{}` uses more than 32768 distinct values past %32767 as third operands",
+                    self.name
+                );
+                self.wide_aux.push(v.0);
+                self.wide_aux_slots.insert(v.0, slot as u16);
+                slot as u16
+            }
+        };
+        (InstNode::AUX_WIDE_BASE as u16 + slot) as i16
     }
 
     /// Creates an `export fn @name(params...) -> returns...` function.

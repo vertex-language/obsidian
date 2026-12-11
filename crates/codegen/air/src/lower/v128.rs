@@ -88,7 +88,7 @@ impl Fx<'_, '_> {
         let n = i64::from(lane.lane_count());
         let a0 = ir::Value(node.args[0]);
         let a1 = ir::Value(node.args[1]);
-        let a2 = ir::Value(node.aux16 as u16 as u32);
+        let a2 = self.func.aux_value(&node);
         let x = match node.op {
             O::V128Splat => {
                 let s = self.val(a0)?;

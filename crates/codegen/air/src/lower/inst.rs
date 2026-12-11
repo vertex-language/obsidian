@@ -275,7 +275,7 @@ impl Fx<'_, '_> {
                 let ty = self.ty(t, DEVICE)?;
                 let hi = self.val(a0)?;
                 let lo = self.val(ir::Value(node.args[1]))?;
-                let amt = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let amt = self.val(self.func.aux_value(&node))?;
                 let amt = self.fit_int(amt, ty);
                 let mask = self.int_const(t, w - 1)?;
                 let s = self.bin(Op::And, ty, amt, mask);
@@ -489,7 +489,7 @@ impl Fx<'_, '_> {
             | O::V128Swizzle
             | O::V128Shuffle => self.v128(v, node)?,
             O::Select => {
-                let c = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let c = self.val(self.func.aux_value(&node))?;
                 let t = self.val(a0)?;
                 let e = self.val(ir::Value(node.args[1]))?;
                 let x = self.select(c, t, e);
@@ -633,7 +633,7 @@ impl Fx<'_, '_> {
                 let ty = self.ty(node.ty, DEVICE)?;
                 let a = self.val(a0)?;
                 let b = self.val(ir::Value(node.args[1]))?;
-                let c = self.val(ir::Value(node.aux16 as u16 as u32))?;
+                let c = self.val(self.func.aux_value(&node))?;
                 let x = if node.ty == ir::Type::Bf16 {
                     let f32t = self.cx.m.float();
                     let (wa, wb, wc) = (

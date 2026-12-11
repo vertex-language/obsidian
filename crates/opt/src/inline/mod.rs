@@ -159,7 +159,6 @@ fn inline_impl(
                     };
                     if call_args.len() == callee.param_types.len()
                         && ret_matches
-                        && caller.insts.len() + callee.insts.len() + 4 < (u16::MAX as usize - 64)
                     {
                         if single_block {
                             if let Some(ret_val) = inline_single_block_callee(
@@ -424,6 +423,13 @@ pub(super) fn remap_non_terminator_node(
         caller.value_lists.push(remapped_args);
         node.args[1] = list_idx;
     } else {
+        // The third operand: decoded in the callee, re-encoded in the caller
+        // (whose `wide_aux` slots differ). Covers every op that keeps one,
+        // `add.carry`/`sub.borrow` included.
+        if node.has_aux_value() {
+            let v = map_val(callee.aux_value(node));
+            node.aux16 = caller.encode_aux(v);
+        }
         remap_node_operands(node, val_map);
     }
 }
@@ -498,9 +504,6 @@ fn remap_node_operands(node: &mut InstNode, map: &[Value]) {
         Opcode::MemCopy | Opcode::MemFill => {
             node.args[0] = r(node.args[0]);
             node.args[1] = r(node.args[1]);
-            if !node.has_inline_imm1() {
-                node.aux16 = InstNode::aux_value(Value(r(node.aux16 as u16 as u32)));
-            }
         }
         Opcode::Select
         | Opcode::AtomicCas
@@ -511,7 +514,6 @@ fn remap_node_operands(node: &mut InstNode, map: &[Value]) {
         | Opcode::V128Bitselect => {
             node.args[0] = r(node.args[0]);
             node.args[1] = r(node.args[1]);
-            node.aux16 = InstNode::aux_value(Value(r(node.aux16 as u16 as u32)));
         }
         _ => {
             node.args[0] = r(node.args[0]);

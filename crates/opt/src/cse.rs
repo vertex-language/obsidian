@@ -14,7 +14,8 @@ struct ExprKey {
     ty: u8,
     subop: u8,
     flags: u8,
-    aux16: i16,
+    /// A third operand's value (after substitution), else the raw `aux16`.
+    aux: u32,
     arg0: u32,
     arg1: u32,
 }
@@ -63,7 +64,7 @@ fn visit_dom_block(
             continue;
         }
 
-        let Some(key) = make_expr_key(&node, subst) else {
+        let Some(key) = make_expr_key(func, &node, subst) else {
             continue;
         };
 
@@ -102,13 +103,17 @@ fn resolve_subst(mut v: u32, subst: &[Option<Value>]) -> u32 {
     v
 }
 
-fn make_expr_key(node: &obsidian_ir::InstNode, subst: &[Option<Value>]) -> Option<ExprKey> {
+fn make_expr_key(func: &Function, node: &obsidian_ir::InstNode, subst: &[Option<Value>]) -> Option<ExprKey> {
     if node.ty == Type::Void {
         return None;
     }
     let mut arg0 = node.args[0];
     let mut arg1 = node.args[1];
-    let mut aux16 = node.aux16;
+    let aux = if node.has_aux_value() {
+        resolve_subst(func.aux_value(node).0, subst)
+    } else {
+        node.aux16 as u16 as u32
+    };
 
     match node.op {
         Opcode::PtrSym => {
@@ -117,7 +122,6 @@ fn make_expr_key(node: &obsidian_ir::InstNode, subst: &[Option<Value>]) -> Optio
         Opcode::Select => {
             arg0 = resolve_subst(arg0, subst);
             arg1 = resolve_subst(arg1, subst);
-            aux16 = obsidian_ir::InstNode::aux_value(Value(resolve_subst(aux16 as u16 as u32, subst)));
         }
         Opcode::Neg
         | Opcode::Not
@@ -178,7 +182,7 @@ fn make_expr_key(node: &obsidian_ir::InstNode, subst: &[Option<Value>]) -> Optio
         ty: node.ty as u8,
         subop: node.subop,
         flags: node.flags,
-        aux16,
+        aux,
         arg0,
         arg1,
     })

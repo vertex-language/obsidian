@@ -509,7 +509,7 @@ impl Fx<'_, '_> {
                     return Err(self.err("atomic.cas on f32; compare the bits as i32"));
                 }
                 let ev = ir::Value(node.args[1]);
-                let dv = ir::Value(node.aux16 as u16 as u32);
+                let dv = self.func.aux_value(&node);
                 let (e, d) = if t == Type::Ptr {
                     (self.generic(ev)?, self.generic(dv)?)
                 } else {

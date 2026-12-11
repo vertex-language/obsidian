@@ -164,11 +164,11 @@ impl LivenessInfo {
                         extend_use(&mut ranges, Value(node.args[0]), point);
                         extend_use(&mut ranges, Value(node.args[1]), point);
                         if !node.has_inline_imm1() {
-                            extend_use(&mut ranges, Value(node.aux16 as u16 as u32), point);
+                            extend_use(&mut ranges, func.aux_value(&node), point);
                         }
                     }
                     Opcode::Select | Opcode::AtomicCas | Opcode::AddCarry | Opcode::SubBorrow | Opcode::Fshl | Opcode::Fshr | Opcode::FFma | Opcode::V128Fma | Opcode::V128Bitselect => {
-                        extend_use(&mut ranges, Value(node.aux16 as u16 as u32), point);
+                        extend_use(&mut ranges, func.aux_value(&node), point);
                         extend_use(&mut ranges, Value(node.args[0]), point);
                         extend_use(&mut ranges, Value(node.args[1]), point);
                     }

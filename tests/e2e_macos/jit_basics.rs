@@ -487,3 +487,160 @@ fn test_e2e_macos_jit_frame_pointer_chain() {
         assert_eq!(next, caller_fp, "the JIT function's frame record doesn't lead to its caller");
     }
 }
+
+/// `@wide(%x)`: 40,000 values first, then two `select`s whose conditions are
+/// past %32767, so `aux16` holds `wide_aux` slots rather than the values.
+/// Returns `select(ne, 7, 9) * 100 + select(eq, 7, 9) + (select(ne, 9, 7) - 9)`
+/// for `ne`/`eq` = `x + 40000 != 0` / `== 0`: 709 for x = 0, 905 for -40000.
+fn build_wide_select(name: &str, linkage_export: bool) -> ir::Function {
+    let mut f = if linkage_export {
+        ir::Function::export(name, &[ir::Type::I64], &[ir::Type::I64])
+    } else {
+        ir::Function::local(name, &[ir::Type::I64], &[ir::Type::I64])
+    };
+    let [x] = f.params();
+    let mut acc = x;
+    for _ in 0..40_000 {
+        acc = f.i64_add_imm(acc, 1);
+    }
+    let ne = f.i64_cmp_imm(ir::IntCC::Ne, acc, 0);
+    let eq = f.i64_cmp_imm(ir::IntCC::Eq, acc, 0);
+    assert!(ne.0 > 32_767 && eq.0 > 32_767);
+    let seven = f.i64_const(7);
+    let nine = f.i64_const(9);
+    let s1 = f.select(ir::Type::I64, ne, seven, nine);
+    let s2 = f.select(ir::Type::I64, eq, seven, nine);
+    // The same condition again shares its slot.
+    let s3 = f.select(ir::Type::I64, ne, nine, seven);
+    let hundred = f.i64_const(100);
+    let hi = f.i64_mul(s1, hundred);
+    let lo = f.i64_add(hi, s2);
+    let zero_if_same = f.i64_sub(s3, nine);
+    let r = f.i64_add(lo, zero_if_same);
+    f.ret(&[r]);
+    f
+}
+
+/// Third operands past `aux16`'s inline range: printed, verified, encoded
+/// and run correctly, before and after optimization (which inlines the
+/// function into a caller, with its own slots).
+#[test]
+fn test_e2e_macos_jit_wide_third_operands() {
+    let target = ir::Target::aarch64_macos();
+    let f = build_wide_select("wide", true);
+    assert_eq!(f.wide_aux.len(), 2, "two distinct wide conditions, two slots");
+    ir::verify_function(&f).expect("verifies");
+    let text = format!("{f}");
+    assert!(text.contains(&format!("i64.select %v{}", 40_001)), "select prints its real condition");
+
+    // Bitcode keeps the slots.
+    let mut m = ir::Module::new("wide", target);
+    m.add_function(f.clone());
+    let back = ir::decode_bitcode(&ir::encode_bitcode(&m)).expect("decodes");
+    assert_eq!(back.functions[0].wide_aux, f.wide_aux);
+
+    let compiled = codegen_aarch64::compile_function(target, &f);
+    unsafe {
+        let jit = JitBuffer::new(&compiled.code);
+        let run: unsafe extern "C" fn(i64) -> i64 = core::mem::transmute(jit.ptr);
+        assert_eq!(run(0), 709);
+        assert_eq!(run(-40_000), 905);
+    }
+
+    // Optimized on its own: CSE, simplification and SCCP see wide operands.
+    let mut m = ir::Module::new("wide_opt", target);
+    m.add_function(build_wide_select("wide", true));
+    obsidian::opt::optimize_module(&mut m, obsidian::opt::OptLevel::Default);
+    ir::verify_module(&m).expect("optimized module verifies");
+    let compiled = codegen_aarch64::compile_function(target, &m.functions[0]);
+    unsafe {
+        let jit = JitBuffer::new(&compiled.code);
+        let run: unsafe extern "C" fn(i64) -> i64 = core::mem::transmute(jit.ptr);
+        assert_eq!(run(0), 709);
+        assert_eq!(run(-40_000), 905);
+    }
+
+    // Inlining into a big caller: `pick`'s condition lands past %32767 in
+    // `caller` and gets one of caller's slots. 709 for x = 0, 907 for -40000.
+    let mut m = ir::Module::new("wide_inline", target);
+    let mut pick = ir::Function::local("pick", &[ir::Type::I64], &[ir::Type::I64]);
+    let [p] = pick.params();
+    let nz = pick.i64_cmp_imm(ir::IntCC::Ne, p, 0);
+    let seven = pick.i64_const(7);
+    let nine = pick.i64_const(9);
+    let s = pick.select(ir::Type::I64, nz, seven, nine);
+    pick.ret(&[s]);
+    let pick = m.add_function(pick);
+    let mut caller = ir::Function::export("caller", &[ir::Type::I64], &[ir::Type::I64]);
+    let [x] = caller.params();
+    let mut acc = x;
+    for _ in 0..40_000 {
+        acc = caller.i64_add_imm(acc, 1);
+    }
+    let r1 = caller.call(pick, &[acc], ir::Type::I64);
+    let r2 = caller.call(pick, &[x], ir::Type::I64);
+    let hundred = caller.i64_const(100);
+    let hi = caller.i64_mul(r1, hundred);
+    let r = caller.i64_add(hi, r2);
+    caller.ret(&[r]);
+    m.add_function(caller);
+    obsidian::opt::optimize_module(&mut m, obsidian::opt::OptLevel::Default);
+    ir::verify_module(&m).expect("inlined module verifies");
+    let caller = m.functions.iter().find(|f| f.name == "caller").unwrap();
+    let text = format!("{caller}");
+    assert!(!text.contains("call @"), "pick wasn't inlined:\n{}", text.lines().rev().take(12).collect::<Vec<_>>().join("\n"));
+    assert!(!caller.wide_aux.is_empty(), "inlined conditions should be wide");
+    let compiled = codegen_aarch64::compile_function(target, caller);
+    unsafe {
+        let jit = JitBuffer::new(&compiled.code);
+        let run: unsafe extern "C" fn(i64) -> i64 = core::mem::transmute(jit.ptr);
+        assert_eq!(run(0), 709);
+        assert_eq!(run(-40_000), 907);
+    }
+}
+
+/// Inlining remaps `add.carry`'s carry-in like its other operands. It used
+/// to keep the callee's value number, which in the caller named something
+/// else.
+#[test]
+fn test_e2e_macos_jit_inlined_add_carry_keeps_its_carry() {
+    let target = ir::Target::aarch64_macos();
+    let mut m = ir::Module::new("carry_inline", target);
+    // add3(a, b, c) = a + b + (c != 0)
+    let mut add3 = ir::Function::local("add3", &[ir::Type::I64, ir::Type::I64, ir::Type::I64], &[ir::Type::I64]);
+    let [a, b, c] = add3.params();
+    let carry = add3.i64_cmp_imm(ir::IntCC::Ne, c, 0);
+    let (sum, _carry_out) = add3.add_carry(ir::Type::I64, a, b, carry);
+    add3.ret(&[sum]);
+    let add3 = m.add_function(add3);
+    // caller(x) = add3(x, 10, 1) * 1000 + add3(x, 20, 0), with padding so
+    // the caller's value numbers don't line up with the callee's.
+    let mut caller = ir::Function::export("caller", &[ir::Type::I64], &[ir::Type::I64]);
+    let [x] = caller.params();
+    let mut pad = x;
+    for _ in 0..7 {
+        pad = caller.i64_add_imm(pad, 0);
+    }
+    let ten = caller.i64_const(10);
+    let one = caller.i64_const(1);
+    let twenty = caller.i64_const(20);
+    let zero = caller.i64_const(0);
+    let r1 = caller.call(add3, &[pad, ten, one], ir::Type::I64);
+    let r2 = caller.call(add3, &[pad, twenty, zero], ir::Type::I64);
+    let k = caller.i64_const(1000);
+    let hi = caller.i64_mul(r1, k);
+    let r = caller.i64_add(hi, r2);
+    caller.ret(&[r]);
+    m.add_function(caller);
+    obsidian::opt::optimize_module(&mut m, obsidian::opt::OptLevel::Default);
+    ir::verify_module(&m).expect("verifies");
+    let caller = m.functions.iter().find(|f| f.name == "caller").unwrap();
+    assert!(!format!("{caller}").contains("call @"), "add3 wasn't inlined");
+    let compiled = codegen_aarch64::compile_function(target, caller);
+    unsafe {
+        let jit = JitBuffer::new(&compiled.code);
+        let run: unsafe extern "C" fn(i64) -> i64 = core::mem::transmute(jit.ptr);
+        // x = 5: add3(5, 10, 1) = 16, add3(5, 20, 0) = 25.
+        assert_eq!(run(5), 16_025);
+    }
+}

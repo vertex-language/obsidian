@@ -50,7 +50,8 @@ impl JitBuffer {
         const MAP_ANON: i32 = 0x1000;
         const MAP_JIT: i32 = 0x0800;
 
-        let size = 16384; // 16 KiB macOS ARM64 page
+        // Whole 16 KiB macOS ARM64 pages, enough for `code`.
+        let size = code.len().max(1).div_ceil(16384) * 16384;
         let ptr = unsafe {
             mmap(
                 core::ptr::null_mut(),

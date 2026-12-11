@@ -288,7 +288,7 @@ impl Fx<'_, '_> {
         let t = node.ty;
         let hi = self.val(ir::Value(node.args[0]))?;
         let lo = self.val(ir::Value(node.args[1]))?;
-        let av = ir::Value(node.aux16 as u16 as u32);
+        let av = self.func.aux_value(&node);
         let w = i64::from(bits(t));
         let a = self.val(av)?.to_string();
         let a32 = self.to_u32(&a, self.ty_of(av));
@@ -583,7 +583,7 @@ impl Fx<'_, '_> {
         let add = node.op == Opcode::AddCarry;
         let a = self.val(ir::Value(node.args[0]))?;
         let b = self.val(ir::Value(node.args[1]))?;
-        let cv = ir::Value(node.aux16 as u16 as u32);
+        let cv = self.func.aux_value(&node);
         let c = rc_of(t).unwrap();
         let cin = if self.ty_of(cv) == Type::I1 {
             let p = self.val(cv)?;
