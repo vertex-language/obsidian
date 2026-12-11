@@ -1,5 +1,6 @@
 //! Multi-artifact merging (`merge_artifacts`) and lazy static archive resolution (`link_with_archives`).
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -227,8 +228,11 @@ pub fn merge_artifacts(
 
     // Pre-scan defined global symbols (`Linkage::Export` and `Linkage::Weak`) to resolve
     // COMDAT / weak deduplication and strong-overrides-weak rules:
-    // `(name, winning_art_idx, winning_sym_idx, is_strong_export)`
-    let mut global_winners: Vec<(&str, usize, usize, bool)> = Vec::new();
+    // `name -> (winning_art_idx, winning_sym_idx, is_strong_export)`.
+    //
+    // Every by-name lookup below goes through a map, not a scan of the symbol list:
+    // a crate split into many codegen units has tens of thousands of symbols.
+    let mut global_winners: BTreeMap<&str, (usize, usize, bool)> = BTreeMap::new();
     for (art_idx, art) in artifacts.iter().enumerate() {
         for (sym_idx, sym) in art.symbols.iter().enumerate() {
             if sym.kind == SymbolKind::Extern {
@@ -236,26 +240,20 @@ pub fn merge_artifacts(
             }
             match sym.linkage {
                 Linkage::Export => {
-                    if let Some(entry) = global_winners
-                        .iter_mut()
-                        .find(|(n, _, _, _)| *n == sym.name.as_str())
-                    {
-                        if entry.3 {
+                    if let Some(entry) = global_winners.get_mut(sym.name.as_str()) {
+                        if entry.2 {
                             return Err(LinkError::DuplicateSymbol(sym.name.clone()));
                         }
                         // Strong `Export` definition overrides earlier `Weak` definition:
-                        *entry = (sym.name.as_str(), art_idx, sym_idx, true);
+                        *entry = (art_idx, sym_idx, true);
                     } else {
-                        global_winners.push((sym.name.as_str(), art_idx, sym_idx, true));
+                        global_winners.insert(sym.name.as_str(), (art_idx, sym_idx, true));
                     }
                 }
                 Linkage::Weak => {
-                    if !global_winners
-                        .iter()
-                        .any(|(n, _, _, _)| *n == sym.name.as_str())
-                    {
-                        global_winners.push((sym.name.as_str(), art_idx, sym_idx, false));
-                    }
+                    global_winners
+                        .entry(sym.name.as_str())
+                        .or_insert((art_idx, sym_idx, false));
                 }
                 Linkage::Local | Linkage::Extern => {}
             }
@@ -284,8 +282,8 @@ pub fn merge_artifacts(
             }
             if matches!(sym.linkage, Linkage::Export | Linkage::Weak) {
                 let is_win = global_winners
-                    .iter()
-                    .any(|&(n, a_i, s_i, _)| a_i == art_idx && s_i == sym_idx && n == sym.name.as_str());
+                    .get(sym.name.as_str())
+                    .is_some_and(|&(a_i, s_i, _)| a_i == art_idx && s_i == sym_idx);
                 if !is_win {
                     sym_is_winner[art_idx][sym_idx] = false;
                     continue;
@@ -321,10 +319,7 @@ pub fn merge_artifacts(
     for (art_idx, art) in artifacts.iter().enumerate() {
         for (sym_idx, sym) in art.symbols.iter().enumerate() {
             if sym.kind != SymbolKind::Extern && !sym_is_winner[art_idx][sym_idx] {
-                if let Some(&(_, win_art, win_sym_idx, _)) = global_winners
-                    .iter()
-                    .find(|&&(n, _, _, _)| n == sym.name.as_str())
-                {
+                if let Some(&(win_art, win_sym_idx, _)) = global_winners.get(sym.name.as_str()) {
                     let win_merged_sym = sym_remap[win_art][win_sym_idx];
                     sym_remap[art_idx][sym_idx] = win_merged_sym;
                     if sym.used {
@@ -340,32 +335,24 @@ pub fn merge_artifacts(
         }
     }
 
-    // Pass 2: Resolve `SymbolKind::Extern` imports against `Export` or `Weak` symbols in `merged.symbols`:
+    // Pass 2: Resolve `SymbolKind::Extern` imports against `Export` or `Weak` symbols in `merged.symbols`
+    // (the winners, which pass 1a put there):
+    let mut imports: BTreeMap<&str, Sym> = BTreeMap::new();
     for (art_idx, art) in artifacts.iter().enumerate() {
         for (sym_idx, sym) in art.symbols.iter().enumerate() {
             if sym.kind != SymbolKind::Extern {
                 continue;
             }
-            if let Some(found_idx) = merged.symbols.iter().position(|s| {
-                s.kind != SymbolKind::Extern
-                    && matches!(s.linkage, Linkage::Export | Linkage::Weak)
-                    && s.name == sym.name
-            }) {
-                sym_remap[art_idx][sym_idx] = Sym(found_idx as u32);
+            if let Some(&(win_art, win_sym_idx, _)) = global_winners.get(sym.name.as_str()) {
+                sym_remap[art_idx][sym_idx] = sym_remap[win_art][win_sym_idx];
             } else if require_all_resolved {
                 return Err(LinkError::UndefinedSymbol(sym.name.clone()));
             } else {
                 // Deduplicate unresolved `Extern` symbols in partial linking (`ld -r`):
-                if let Some(ext_idx) = merged
-                    .symbols
-                    .iter()
-                    .position(|s| s.kind == SymbolKind::Extern && s.name == sym.name)
-                {
-                    sym_remap[art_idx][sym_idx] = Sym(ext_idx as u32);
-                } else {
-                    let new_sym = merged.declare_import(&sym.name);
-                    sym_remap[art_idx][sym_idx] = new_sym;
-                }
+                let new_sym = *imports
+                    .entry(sym.name.as_str())
+                    .or_insert_with(|| merged.declare_import(&sym.name));
+                sym_remap[art_idx][sym_idx] = new_sym;
             }
         }
     }
@@ -421,16 +408,17 @@ pub fn merge_artifacts(
             });
         }
 
+        // Names of this artifact's weak definitions that lost to another artifact's:
+        let discarded: BTreeSet<&str> = art
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|&(s_i, _)| !sym_is_winner[art_idx][s_i])
+            .map(|(_, s)| s.name.as_str())
+            .collect();
         for df in &art.debug_functions {
-            if df.is_external {
-                let discarded_weak = art
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .any(|(s_i, s)| s.name == df.name && !sym_is_winner[art_idx][s_i]);
-                if discarded_weak {
-                    continue;
-                }
+            if df.is_external && discarded.contains(df.name.as_str()) {
+                continue;
             }
             let vars = df
                 .vars
