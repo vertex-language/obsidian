@@ -31,8 +31,16 @@ fn metal_runner() -> Option<&'static PathBuf> {
     .as_ref()
 }
 
+/// A fresh temporary directory. Tests run in parallel threads of one
+/// process, so the process id alone doesn't keep their files apart.
+fn scratch_dir(tag: &str) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("obsidian-e2e-{tag}-{}-{n}", std::process::id()))
+}
+
 fn metal_opt_verify(air: &codegen_air::AirModule) {
-    let dir = std::env::temp_dir().join(format!("obsidian-e2e-verify-{}", std::process::id()));
+    let dir = scratch_dir("verify");
     let _ = std::fs::create_dir_all(&dir);
     let bc = dir.join("m.air");
     std::fs::write(&bc, air.bitcode()).unwrap();
@@ -93,7 +101,7 @@ done:
         assert_eq!(parsed.functions[0].name, "saxpy");
 
         let Some(runner) = metal_runner() else { continue };
-        let dir = std::env::temp_dir().join(format!("obsidian-e2e-run-{:?}-{}", level, std::process::id()));
+        let dir = scratch_dir(&format!("run-{level:?}"));
         std::fs::create_dir_all(&dir).unwrap();
         let lib_path = dir.join("saxpy.metallib");
         std::fs::write(&lib_path, &lib_bytes).unwrap();
@@ -170,7 +178,7 @@ entry:
     let lib_bytes = air.metallib();
 
     let Some(runner) = metal_runner() else { return };
-    let dir = std::env::temp_dir().join(format!("obsidian-e2e-render-{}", std::process::id()));
+    let dir = scratch_dir("render");
     std::fs::create_dir_all(&dir).unwrap();
     let lib_path = dir.join("render.metallib");
     std::fs::write(&lib_path, &lib_bytes).unwrap();
