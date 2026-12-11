@@ -37,6 +37,8 @@ pub use obsidian_metallib as metallib;
 pub use obsidian_obj as obj;
 pub use obsidian_opt as opt;
 pub use obsidian_regalloc as regalloc;
+#[cfg(feature = "sysroot")]
+pub use obsidian_sysroot as sysroot;
 pub use obsidian_wasm_bin as wasm_bin;
 
 /// Hardware 1:1 Silicon ISA specifications.

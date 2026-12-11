@@ -64,6 +64,32 @@ pub enum LinkError {
     MissingEntryPoint(String),
     /// A relocation displacement exceeded the hardware bitfield range.
     RelocationOverflow,
+    /// A reference to this symbol doesn't fit its instruction's field.
+    Overflow(String),
+    /// Something the image writer doesn't do yet.
+    Unsupported(String),
+}
+
+/// Links `artifacts` into a Mach-O executable as `opts` describes: merges
+/// them, then writes the image with [`obsidian_macho::emit_macho_image`].
+/// Symbols left undefined after merging are imports from `opts.dylibs`.
+pub fn link_macho_executable(
+    artifacts: &[Artifact],
+    opts: &obsidian_macho::ImageOptions<'_>,
+) -> Result<Vec<u8>, LinkError> {
+    let merged;
+    let art = if artifacts.len() == 1 {
+        &artifacts[0]
+    } else {
+        merged = merge_artifacts(artifacts, false)?;
+        &merged
+    };
+    obsidian_macho::emit_macho_image(art, opts).map_err(|e| match e {
+        obsidian_macho::ImageError::Undefined(s) => LinkError::UndefinedSymbol(s),
+        obsidian_macho::ImageError::NoEntry(s) => LinkError::MissingEntryPoint(s),
+        obsidian_macho::ImageError::Overflow(s) => LinkError::Overflow(s),
+        obsidian_macho::ImageError::Unsupported(s) => LinkError::Unsupported(s),
+    })
 }
 
 /// Emits a relocatable object file (`.o` / `.obj`) for `art` by dispatching to

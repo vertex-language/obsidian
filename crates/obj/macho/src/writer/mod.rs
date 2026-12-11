@@ -10,6 +10,7 @@ use crate::defs::*;
 mod dyld_info;
 mod dylib;
 mod executable;
+mod image;
 mod object;
 mod read_object;
 
@@ -20,6 +21,7 @@ pub use executable::{
     emit_dynamic_executable_macho, emit_dynamic_executable_macho_with_rpaths,
     emit_executable_macho, emit_universal_macho,
 };
+pub use image::{emit_macho_image, ImageDylib, ImageError, ImageOptions};
 pub use object::emit_relocatable_macho;
 pub use read_object::read_relocatable_macho;
 
@@ -129,14 +131,23 @@ const fn align_up_usize(val: usize, align: usize) -> usize {
 
 /// Computes a deterministic RFC 4122 v4-formatted 16-byte UUID for `LC_UUID`.
 fn compute_macho_uuid(tag: &str, text: &[u8], rodata: &[u8], data: &[u8]) -> [u8; 16] {
+    // Two multiply-xorshift lanes over 8-byte words: not cryptographic, only
+    // distinct for distinct images, and fast over megabytes of code.
     let mut h1: u64 = 0xCBF2_9CE4_8422_2325;
     let mut h2: u64 = 0x8422_2325_CBF2_9CE4;
     for slice in [tag.as_bytes(), text, rodata, data] {
-        for &b in slice {
-            h1 ^= b as u64;
-            h1 = h1.wrapping_mul(0x0000_0100_0000_01B3);
-            h2 = h2.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((b as u64) ^ 0x5A);
+        let mut words = slice.chunks_exact(8);
+        for w in &mut words {
+            let v = u64::from_le_bytes(w.try_into().unwrap());
+            h1 = (h1 ^ v).wrapping_mul(0x0000_0100_0000_01B3).rotate_left(29);
+            h2 = (h2 ^ v.rotate_left(32)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(31);
         }
+        for &b in words.remainder() {
+            h1 = (h1 ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3);
+            h2 = (h2 ^ b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        h1 ^= slice.len() as u64;
+        h2 = h2.wrapping_add(slice.len() as u64);
     }
     let mut uuid = [0u8; 16];
     uuid[0..8].copy_from_slice(&h1.to_le_bytes());
@@ -216,6 +227,15 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         h[7] = h[7].wrapping_add(hh);
     };
 
+    #[cfg(all(target_arch = "aarch64", any(target_feature = "sha2", target_vendor = "apple")))]
+    let mut chunks = {
+        let whole = data.len() / 64 * 64;
+        // SAFETY: every Apple Silicon CPU (and any target compiled with
+        // `sha2`) has the SHA-256 instructions.
+        unsafe { sha256_blocks_arm(&mut h, &data[..whole], &K) };
+        data[whole..].chunks_exact(64)
+    };
+    #[cfg(not(all(target_arch = "aarch64", any(target_feature = "sha2", target_vendor = "apple"))))]
     let mut chunks = data.chunks_exact(64);
     for chunk in &mut chunks {
         let block: &[u8; 64] = chunk.try_into().unwrap();
@@ -241,6 +261,41 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
     }
     out
+}
+
+/// SHA-256's compression of whole 64-byte blocks with the ARMv8 SHA-256
+/// instructions: about ten times faster than the portable rounds.
+#[cfg(all(target_arch = "aarch64", any(target_feature = "sha2", target_vendor = "apple")))]
+#[target_feature(enable = "sha2")]
+unsafe fn sha256_blocks_arm(h: &mut [u32; 8], blocks: &[u8], k: &[u32; 64]) {
+    use core::arch::aarch64::*;
+    unsafe {
+        let mut state0 = vld1q_u32(h.as_ptr());
+        let mut state1 = vld1q_u32(h.as_ptr().add(4));
+        for block in blocks.chunks_exact(64) {
+            let (abcd, efgh) = (state0, state1);
+            let p = block.as_ptr();
+            let mut m = [
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(16)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(32)))),
+                vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p.add(48)))),
+            ];
+            for r in 0..16 {
+                let wk = vaddq_u32(m[r % 4], vld1q_u32(k.as_ptr().add(4 * r)));
+                if r < 12 {
+                    m[r % 4] = vsha256su1q_u32(vsha256su0q_u32(m[r % 4], m[(r + 1) % 4]), m[(r + 2) % 4], m[(r + 3) % 4]);
+                }
+                let t = state0;
+                state0 = vsha256hq_u32(state0, state1, wk);
+                state1 = vsha256h2q_u32(state1, t, wk);
+            }
+            state0 = vaddq_u32(state0, abcd);
+            state1 = vaddq_u32(state1, efgh);
+        }
+        vst1q_u32(h.as_mut_ptr(), state0);
+        vst1q_u32(h.as_mut_ptr().add(4), state1);
+    }
 }
 
 /// Computes the exact byte length of the `LC_CODE_SIGNATURE` `CS_SuperBlob` for `code_limit`

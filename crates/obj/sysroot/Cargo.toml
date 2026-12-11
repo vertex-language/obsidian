@@ -1,0 +1,10 @@
+[package]
+name = "obsidian-sysroot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Finds the system libraries a link imports from: macOS SDK stubs (.tbd), with a cache of what each exports"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-macho.workspace = true

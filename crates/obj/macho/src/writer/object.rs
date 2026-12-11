@@ -648,7 +648,7 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
 }
 
 /// Parses a custom section name (`"__SEG,__sect"` or `".my_sec"`) into Mach-O `(seg_name, sect_name)`.
-fn parse_macho_seg_sect<'a>(name: &'a str, is_exec: bool, is_writable: bool) -> (&'a str, &'a str) {
+pub(super) fn parse_macho_seg_sect<'a>(name: &'a str, is_exec: bool, is_writable: bool) -> (&'a str, &'a str) {
     if let Some((seg, sect)) = name.split_once(',') {
         (seg.trim(), sect.trim())
     } else if is_exec {

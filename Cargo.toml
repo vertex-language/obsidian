@@ -18,6 +18,7 @@ obsidian-wasm-bin.workspace = true
 obsidian-ar.workspace = true
 obsidian-dwarf.workspace = true
 obsidian-ld.workspace = true
+obsidian-sysroot = { workspace = true, optional = true }
 obsidian-codegen-x86.workspace = true
 obsidian-codegen-aarch64.workspace = true
 obsidian-codegen-systemz.workspace = true
@@ -37,6 +38,8 @@ obsidian-jit.workspace = true
 
 [features]
 jit = ["dep:obsidian-jit"]
+# Find system libraries for the linker: macOS SDK stubs (needs std).
+sysroot = ["dep:obsidian-sysroot"]
 # Compile a module's functions on several threads (needs std).
 parallel = ["obsidian-codegen-aarch64/parallel"]
 
@@ -59,6 +62,7 @@ members = [
     "crates/obj/ar",
     "crates/obj/dwarf",
     "crates/obj/ld",
+    "crates/obj/sysroot",
     "crates/obj/jit",
     "crates/obj/llvm-bc",
     "crates/obj/metallib",
@@ -89,6 +93,7 @@ default-members = [
     "crates/obj/ar",
     "crates/obj/dwarf",
     "crates/obj/ld",
+    "crates/obj/sysroot",
     "crates/obj/llvm-bc",
     "crates/obj/metallib",
     "crates/obj/jit",
@@ -125,6 +130,7 @@ obsidian-wasm-bin = { path = "crates/obj/wasm-bin" }
 obsidian-ar = { path = "crates/obj/ar" }
 obsidian-dwarf = { path = "crates/obj/dwarf" }
 obsidian-ld = { path = "crates/obj/ld" }
+obsidian-sysroot = { path = "crates/obj/sysroot" }
 obsidian-jit = { path = "crates/obj/jit" }
 obsidian-llvm-bc = { path = "crates/obj/llvm-bc" }
 obsidian-metallib = { path = "crates/obj/metallib" }

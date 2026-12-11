@@ -30,6 +30,7 @@ dependencies = [
  "obsidian-obj",
  "obsidian-opt",
  "obsidian-regalloc",
+ "obsidian-sysroot",
  "obsidian-wasm-bin",
 ]
 
@@ -246,6 +247,14 @@ dependencies = [
  "obsidian-isa-m68k",
  "obsidian-isa-systemz",
  "obsidian-isa-x86",
+]
+
+[[package]]
+name = "obsidian-sysroot"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+ "obsidian-macho",
 ]
 
 [[package]]
