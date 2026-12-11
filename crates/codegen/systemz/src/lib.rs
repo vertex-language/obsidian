@@ -99,4 +99,21 @@ mod tests {
         assert!(c.code.windows(2).any(|w| w == [0xB9, 0x83]));
         assert!(c.total_stack_alloc >= 168);
     }
+
+    #[test]
+    fn test_systemz_const_holding_pointer_goes_in_data_with_its_reloc() {
+        let mut m = ir::Module::new("systemz_const_reloc", ir::Target::systemz_linux());
+        let s = m.add_const("STR", b"abc", 1);
+        m.add_const_with_relocs(
+            "TABLE",
+            &[0u8; 8],
+            8,
+            &[ir::DataReloc { offset: 0, sym: s, addend: 1 }],
+        );
+        let art = compile_module(&m);
+        assert_eq!(art.relocs.len(), 1, "the const's pointer must be relocated");
+        assert_eq!(art.relocs[0].section, obsidian_obj::SectionId::Data);
+        assert_eq!(art.relocs[0].kind, RelocKind::Abs64);
+        assert_eq!(art.relocs[0].addend, 1);
+    }
 }

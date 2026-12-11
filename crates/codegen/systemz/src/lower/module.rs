@@ -14,7 +14,23 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
         match *kind {
             ir::SymKind::Const(idx) => {
                 let c = &module.consts[idx];
-                art.define_rodata(name, ir::Linkage::Local, c.attrs.align, &c.bytes);
+                if c.relocs.is_empty() {
+                    art.define_rodata(name, ir::Linkage::Local, c.attrs.align, &c.bytes);
+                } else {
+                    // Pointers need load-time fixups, which PIE ELF forbids in
+                    // `.rodata`: keep them in data, with their relocations.
+                    let sym = art.define_data_non_bss(name, ir::Linkage::Local, c.attrs.align, &c.bytes);
+                    let base_off = art.symbols[sym.index()].offset;
+                    for r in &c.relocs {
+                        art.add_reloc(Reloc {
+                            section: SectionId::Data,
+                            offset: base_off + r.offset,
+                            sym: r.sym,
+                            kind: RelocKind::Abs64,
+                            addend: r.addend,
+                        });
+                    }
+                }
             }
             ir::SymKind::Global(idx) => {
                 let g = &module.globals[idx];
@@ -26,7 +42,7 @@ pub fn compile_module(module: &ir::Module) -> Artifact {
                     } else {
                         g.bytes.clone()
                     };
-                    let (sym, sec) = if g.is_readonly {
+                    let (sym, sec) = if g.is_readonly && g.relocs.is_empty() {
                         (art.define_rodata(name, g.linkage, g.attrs.align, &bytes), SectionId::Rodata)
                     } else if g.relocs.is_empty() {
                         (art.define_data(name, g.linkage, g.attrs.align, &bytes), SectionId::Data)
