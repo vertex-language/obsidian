@@ -13,6 +13,7 @@ mod executable;
 mod image;
 mod object;
 mod read_object;
+mod unwind;
 
 pub use dyld_info::{chained_ptr_64_bind, encode_chained_fixups, encode_export_trie};
 pub use dylib::{emit_dylib_macho, emit_dylib_macho_with_rpaths};

@@ -4,8 +4,9 @@
 //! The layout follows what Apple's `ld` produces for a modern (macOS 11+)
 //! position-independent executable:
 //!
-//! - `__TEXT`: the header and load commands, `__text`, `__stubs`, and read-only
-//!   data that holds no pointers (`__const`).
+//! - `__TEXT`: the header and load commands, `__text`, `__stubs`, read-only
+//!   data that holds no pointers (`__const`), and on arm64 the unwind
+//!   information (`__unwind_info`, `__eh_frame`; see [`super::unwind`]).
 //! - `__DATA_CONST`: `__got` (pointer slots), and read-only data that holds
 //!   pointers, which dyld fixes up and then makes read-only.
 //! - `__DATA`: `__data`, the thread-local descriptors (`__thread_vars`), their
@@ -35,6 +36,7 @@ use obsidian_ir::{Arch, Linkage, Os, Visibility};
 use obsidian_obj::{Artifact, RelocKind, SectionId, SymbolKind};
 
 use super::object::parse_macho_seg_sect;
+use super::unwind::Unwind;
 use super::*;
 
 /// A dylib an image imports from.
@@ -80,6 +82,9 @@ pub enum ImageError {
 const SG_READ_ONLY: u32 = 0x10;
 const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
 const S_SYMBOL_STUBS: u32 = 0x8;
+/// `__eh_frame`'s flags, as Apple's `ld` writes them: coalesced, no TOC,
+/// strip static symbols, live support.
+const EH_FRAME_FLAGS: u32 = 0x6800_000B;
 const MH_HAS_TLV_DESCRIPTORS: u32 = 0x0080_0000;
 const INDIRECT_SYMBOL_LOCAL: u32 = 0x8000_0000;
 const REFERENCED_DYNAMICALLY: u16 = 0x0010;
@@ -354,6 +359,14 @@ pub fn emit_macho_image(art: &Artifact, opts: &ImageOptions<'_>) -> Result<Vec<u
         std_sect[SectionId::Rodata as usize] =
             Some(push(&mut sects, Sect::new(SEG_TEXT, "__const", S_REGULAR, 4, art.rodata.clone())));
     }
+    // Unwind information, sized now and written once addresses are known.
+    let unwind = if is_arm64 { Unwind::plan(art) } else { None };
+    let unwind_sects = unwind.as_ref().map(|u| {
+        let info = push(&mut sects, Sect::new(SEG_TEXT, "__unwind_info", S_REGULAR, 2, vec![0; u.unwind_info_size()]));
+        let eh = (u.eh_frame_size() > 0)
+            .then(|| push(&mut sects, Sect::new(SEG_TEXT, "__eh_frame", EH_FRAME_FLAGS, 3, vec![0; u.eh_frame_size()])));
+        (info, eh)
+    });
     let got_sect = if slot_list.is_empty() {
         None
     } else {
@@ -455,6 +468,15 @@ pub fn emit_macho_image(art: &Artifact, opts: &ImageOptions<'_>) -> Result<Vec<u
     }
     let linkedit_vm = cursor;
     let addrs: Vec<u64> = sects.iter().map(|s| s.addr).collect();
+    if let (Some(u), Some((info, eh))) = (unwind, unwind_sects) {
+        let text = (addrs[std_sect[SectionId::Text as usize].unwrap()] - base) as u32;
+        let eh_at = eh.map_or(0, |e| (addrs[e] - base) as u32);
+        let (info_bytes, eh_bytes) = u.finish(text, eh_at);
+        sects[info].bytes = info_bytes;
+        if let Some(e) = eh {
+            sects[e].bytes = eh_bytes;
+        }
+    }
     let sect_seg: Vec<usize> = sects.iter().map(|s| s.seg).collect();
 
     let sym_addr = |i: usize| -> Option<u64> {
