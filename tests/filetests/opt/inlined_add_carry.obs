@@ -1,0 +1,26 @@
+; Inlining remaps add.carry's carry-in like its other operands (it used to keep the callee's value number).
+; @caller(x) = add3(x, 10, 1) * 1000 + add3(x, 20, 0), where add3(a, b, c) = a + b + (c != 0).
+; run: @caller(5) == 16025
+; run: @caller(0) == 11020
+module @carry_inline
+
+local fn @add3(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    %v3 = i64.cmp.ne %v2, 0
+    %v4, %v5 = i64.add.carry %v0, %v1, %v3
+    ret %v4
+}
+
+export fn @caller(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.const 10
+    %v2 = i64.const 1
+    %v3 = i64.const 20
+    %v4 = i64.const 0
+    %v5 = call @add3(%v0, %v1, %v2)
+    %v6 = call @add3(%v0, %v3, %v4)
+    %v7 = i64.const 1000
+    %v8 = i64.mul %v5, %v7
+    %v9 = i64.add %v8, %v6
+    ret %v9
+}

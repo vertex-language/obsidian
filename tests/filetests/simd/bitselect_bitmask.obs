@@ -1,0 +1,28 @@
+; bitselect picks [-1, -2, -5, 3]; bitmask of the sign bits is 0b0111.
+; run: @bitselect_bitmask() == 7
+module @bitselect
+
+export fn @bitselect_bitmask() -> i32 {
+entry:
+    %v0 = stack.slot size=16, align=16
+    %v1 = i64.const 4294967295
+    i64.store %v0, %v1
+    %v3 = i64.const 4294967295
+    i64.store %v0, %v3, offset=8
+    %v5 = stack.slot size=16, align=16
+    %v6 = i64.const 47244640255
+    i64.store %v5, %v6
+    %v8 = i64.const 90194313211
+    i64.store %v5, %v8, offset=8
+    %v10 = stack.slot size=16, align=16
+    %v11 = i64.const -8589934587
+    i64.store %v10, %v11
+    %v13 = i64.const 12884901895
+    i64.store %v10, %v13, offset=8
+    %v15 = v128.load %v0
+    %v16 = v128.load %v5
+    %v17 = v128.load %v10
+    %v18 = v128.bitselect %v15, %v16, %v17
+    %v19 = v128.bitmask.i32x4 %v18
+    ret %v19
+}

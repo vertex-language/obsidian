@@ -1,0 +1,22 @@
+; A self call in tail position becomes a tail call at O2, so 1,000,000-deep recursion runs in constant stack.
+; Only built at O2: unoptimized, it would overflow the stack.
+; opt: O2
+; run: @tco_sum(1000000, 0) == 500000500000
+; after O2 has: tailcall
+module @tco
+
+export fn @tco_sum(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.const 0
+    %v3 = i64.cmp.eq %v0, %v2
+    br_if %v3, done, rec
+
+done:
+    ret %v1
+
+rec:
+    %v6 = i64.add %v0, -1
+    %v7 = i64.add %v1, %v0
+    %v8 = call @tco_sum(%v6, %v7)
+    ret %v8
+}

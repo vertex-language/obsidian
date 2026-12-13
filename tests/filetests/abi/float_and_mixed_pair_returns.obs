@@ -1,0 +1,50 @@
+; Two-value returns: (f64, f64), (i64, f64) and (f64, i64), through direct and indirect calls.
+; Arguments x = 4.25 and y = 10.75 are passed as f64 bit patterns.
+; `which` picks the result: 0 the final i64 (70), 1 the bits of 4.25, 2 the bits of 33.0.
+; run: @pair_calls(4616471093031469056, 4622241330054037504, 5, 0) == 70
+; run: @pair_calls(4616471093031469056, 4622241330054037504, 5, 1) == 4616471093031469056
+; run: @pair_calls(4616471093031469056, 4622241330054037504, 5, 2) == 4629841154425225216
+module @pair_returns
+
+export fn @swap_f64(%v0: f64, %v1: f64) -> (f64, f64) {
+entry:
+    ret %v1, %v0
+}
+
+export fn @mix_i64_f64(%v0: i64, %v1: f64) -> (i64, f64) {
+entry:
+    %v2 = i64.add %v0, 10
+    %v3 = f64.const 2.0
+    %v4 = f64.mul %v1, %v3
+    ret %v2, %v4
+}
+
+export fn @mix_f64_i64(%v0: f64, %v1: i64) -> (f64, i64) {
+entry:
+    %v2 = f64.const 3.5
+    %v3 = f64.add %v0, %v2
+    %v4 = i64.const 4
+    %v5 = i64.mul %v1, %v4
+    ret %v3, %v5
+}
+
+export fn @pair_calls(%v0: i64, %v1: i64, %v2: i64, %v3: i64) -> i64 {
+entry:
+    %v4 = f64.bitcast %v0
+    %v5 = f64.bitcast %v1
+    %v6, %v7 = call @swap_f64(%v4, %v5) -> (f64, f64)
+    %v8 = f64.sub %v6, %v7
+    %v9, %v10 = call @mix_i64_f64(%v2, %v8) -> (i64, f64)
+    %v11, %v12 = call @mix_f64_i64(%v10, %v9) -> (f64, i64)
+    %v13 = ptr.sym @swap_f64
+    %v14, %v15 = call.indirect %v13(%v11, %v4) -> (f64, f64)
+    %v16 = ptr.sym @mix_i64_f64
+    %v17, %v18 = call.indirect %v16(%v12, %v15) -> (i64, f64)
+    %v19 = i64.bitcast %v14
+    %v20 = i64.bitcast %v18
+    %v21 = i64.cmp.eq %v3, 1
+    %v22 = i64.cmp.eq %v3, 2
+    %v23 = i64.select %v21, %v19, %v17
+    %v24 = i64.select %v22, %v20, %v23
+    ret %v24
+}

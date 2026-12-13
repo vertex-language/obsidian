@@ -1,0 +1,53 @@
+; i32x4 load, mul, splat, add, replace_lane, store and reduce_add.
+; [2,3,4,5] * [10,20,30,40] + 1, with lane 2 replaced by 99, is [21, 61, 99, 201].
+; `which` 0 returns the lane sum; 1 to 4 return the stored lanes.
+; run: @i32x4_mul_add_replace(0) == 382
+; run: @i32x4_mul_add_replace(1) == 21
+; run: @i32x4_mul_add_replace(2) == 61
+; run: @i32x4_mul_add_replace(3) == 99
+; run: @i32x4_mul_add_replace(4) == 201
+module @i32x4
+
+export fn @i32x4_mul_add_replace(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=16, align=16
+    %v2 = i64.const 12884901890
+    i64.store %v1, %v2
+    %v4 = i64.const 21474836484
+    i64.store %v1, %v4, offset=8
+    %v6 = stack.slot size=16, align=16
+    %v7 = i64.const 85899345930
+    i64.store %v6, %v7
+    %v9 = i64.const 171798691870
+    i64.store %v6, %v9, offset=8
+    %v11 = stack.slot size=16, align=16
+    %v12 = i64.const 0
+    i64.store %v11, %v12
+    %v14 = i64.const 0
+    i64.store %v11, %v14, offset=8
+    mem.prefetch %v1
+    %v17 = v128.load %v1
+    %v18 = v128.load %v6
+    %v19 = v128.mul.i32x4 %v17, %v18
+    %v20 = i32.const 1
+    %v21 = v128.splat.i32x4 %v20
+    %v22 = v128.add.i32x4 %v19, %v21
+    %v23 = i32.const 99
+    %v24 = v128.replace_lane.i32x4 %v22, %v23, 2
+    v128.store %v11, %v24
+    %v26 = v128.reduce_add.i32x4 %v24
+    %v27 = i64.ext.s %v26
+    %v28 = i64.load.ext_s32 %v11
+    %v29 = i64.cmp.eq %v0, 1
+    %v30 = i64.select %v29, %v28, %v27
+    %v31 = i64.load.ext_s32 %v11, offset=4
+    %v32 = i64.cmp.eq %v0, 2
+    %v33 = i64.select %v32, %v31, %v30
+    %v34 = i64.load.ext_s32 %v11, offset=8
+    %v35 = i64.cmp.eq %v0, 3
+    %v36 = i64.select %v35, %v34, %v33
+    %v37 = i64.load.ext_s32 %v11, offset=12
+    %v38 = i64.cmp.eq %v0, 4
+    %v39 = i64.select %v38, %v37, %v36
+    ret %v39
+}

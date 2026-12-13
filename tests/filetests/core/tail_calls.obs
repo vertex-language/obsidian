@@ -1,0 +1,32 @@
+; A self tail call 1,000,000 deep (only works if the stack doesn't grow) and an indirect tail call.
+; run: @tail_sum(1000000, 0) == 500000500000
+; run: @tail_ind_sum(100) == 5050
+module @tail_calls
+
+export fn @tail_sum(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.const 0
+    %v3 = i64.cmp.eq %v0, %v2
+    br_if %v3, done, rec
+
+done:
+    ret %v1
+
+rec:
+    %v6 = i64.add %v0, -1
+    %v7 = i64.add %v1, %v0
+    tailcall @tail_sum(%v6, %v7)
+}
+
+export fn @tail_ind(%v0: ptr, %v1: i64, %v2: i64) -> i64 {
+entry:
+    tailcall.indirect %v0(%v1, %v2)
+}
+
+export fn @tail_ind_sum(%v0: i64) -> i64 {
+entry:
+    %v1 = ptr.sym @tail_sum
+    %v2 = i64.const 0
+    %v3 = call @tail_ind(%v1, %v0, %v2)
+    ret %v3
+}

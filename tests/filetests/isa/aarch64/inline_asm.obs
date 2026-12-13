@@ -1,0 +1,31 @@
+; global_asm defining a function, a no-prologue function written in asm (6 * 7 + 5 = 47),
+; and inline asm with a local-label loop, an early output, a clobber and clobber_abi("C").
+; @run_inline_asm(a, n) computes a + n + 10 in asm, then calls global_asm_add3(that, a, n).
+; targets: aarch64-linux aarch64-macos aarch64-windows
+; run: @call_add3(10, 20, 30) == 60
+; run: @naked_mul_add(6, 7) == 47
+; run: @run_inline_asm(100, 7) == 224
+; run: @run_inline_asm(50, 0) == 110
+module @inline_asm
+
+global_asm ".globl global_asm_add3\n.globl _global_asm_add3\nglobal_asm_add3:\n_global_asm_add3:\n    add x0, x0, x1\n    add x0, x0, x2\n    ret\n"
+extern cc(c) fn @global_asm_add3(%p0: i64, %p1: i64, %p2: i64) -> i64
+
+export no_prologue fn @naked_mul_add(%v0: i64, %v1: i64) -> i64 {
+entry:
+    asm "mul x0, x0, x1\nadd x0, x0, #5\nret", options(0x30)
+    trap unreachable
+}
+
+export fn @run_inline_asm(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = asm "mov {0}, {1}\nmov x9, {2}\ncbz x9, 2f\n1:\nadd {0}, {0}, #1\nsubs x9, x9, #1\nb.ne 1b\n2:\nadd {0}, {0}, #{3}", out(reg):i64, in(reg) %v0, in(reg) %v1, const 10, clobber("x9"), clobber_abi("c"), options(0x2)
+    %v3 = call @global_asm_add3(%v2, %v0, %v1)
+    ret %v3
+}
+
+export fn @call_add3(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    %v3 = call @global_asm_add3(%v0, %v1, %v2)
+    ret %v3
+}

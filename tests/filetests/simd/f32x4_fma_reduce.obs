@@ -1,0 +1,30 @@
+; f32x4 fused multiply-add and reduce_add: [1,2,3,4] * [2,3,4,5] + 0.5 sums to 42.0 (returned as f32 bits).
+; run: @f32x4_fma_reduce() == 1109917696
+module @f32x4
+
+export fn @f32x4_fma_reduce() -> i64 {
+entry:
+    %v0 = stack.slot size=16, align=16
+    %v1 = i64.const 4611686019492741120
+    i64.store %v0, %v1
+    %v3 = i64.const 4647714816524288000
+    i64.store %v0, %v3, offset=8
+    %v5 = stack.slot size=16, align=16
+    %v6 = i64.const 4629700418010611712
+    i64.store %v5, %v6
+    %v8 = i64.const 4656722015783223296
+    i64.store %v5, %v8, offset=8
+    %v10 = stack.slot size=16, align=16
+    %v11 = i64.const 4539628425446424576
+    i64.store %v10, %v11
+    %v13 = i64.const 4539628425446424576
+    i64.store %v10, %v13, offset=8
+    %v15 = v128.load %v0
+    %v16 = v128.load %v5
+    %v17 = v128.load %v10
+    %v18 = v128.fma.f32x4 %v15, %v16, %v17
+    %v19 = v128.reduce_add.f32x4 %v18
+    %v20 = i32.bitcast %v19
+    %v21 = i64.ext.u %v20
+    ret %v21
+}

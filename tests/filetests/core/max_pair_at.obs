@@ -1,0 +1,40 @@
+; Scaled indexing, loads at offsets, compare and select.
+; @max_pair_in(i) is the larger of data[i + 2] and data[i + 3].
+; run: @max_pair_in(1) == 999
+; run: @max_pair_in(2) == 777
+; run: @max_pair_in(3) == 888
+module @max_pair_at
+
+export fn @max_pair_at(%v0: ptr, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.shl %v1, 3
+    %v3 = ptr.add %v0, %v2
+    %v4 = i64.load %v3, offset=16
+    %v5 = i64.load %v3, offset=24
+    %v6 = i64.cmp.sgt %v4, %v5
+    %v7 = i64.select %v6, %v4, %v5
+    ret %v7
+}
+
+export fn @max_pair_in(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=64, align=8
+    %v2 = i64.const 10
+    i64.store %v1, %v2
+    %v4 = i64.const 20
+    i64.store %v1, %v4, offset=8
+    %v6 = i64.const 30
+    i64.store %v1, %v6, offset=16
+    %v8 = i64.const 999
+    i64.store %v1, %v8, offset=24
+    %v10 = i64.const 444
+    i64.store %v1, %v10, offset=32
+    %v12 = i64.const 777
+    i64.store %v1, %v12, offset=40
+    %v14 = i64.const 888
+    i64.store %v1, %v14, offset=48
+    %v16 = i64.const 123
+    i64.store %v1, %v16, offset=56
+    %v18 = call @max_pair_at(%v1, %v0)
+    ret %v18
+}

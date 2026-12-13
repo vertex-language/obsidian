@@ -1,0 +1,24 @@
+; A call with a landing pad, on its normal path. resume_unwind references _Unwind_Resume.
+; tests/jit.rs checks the call-site table this produces.
+; run: @invoke_safe_add(19, 21) == 42
+module @call_unwind
+
+export fn @safe_add(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.add %v0, %v1
+    ret %v2
+}
+
+export fn @invoke_safe_add(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = call.unwind @safe_add(%v0, %v1) -> normal, unwind lpad
+
+normal:
+    %v3 = i64.const 2
+    %v4 = i64.add %v2, %v3
+    ret %v4
+
+lpad:
+    %v6 = ptr.const 0
+    resume.unwind %v6
+}

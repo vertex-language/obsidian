@@ -1,0 +1,55 @@
+; Fibonacci kept in four stack slots. mem2reg turns them into loop block parameters,
+; with the backedge passing (b, a + b, i + 1): a parallel move with a cycle.
+; run: @fib_slots(0) == 0
+; run: @fib_slots(1) == 1
+; run: @fib_slots(2) == 1
+; run: @fib_slots(3) == 2
+; run: @fib_slots(4) == 3
+; run: @fib_slots(5) == 5
+; run: @fib_slots(6) == 8
+; run: @fib_slots(7) == 13
+; run: @fib_slots(8) == 21
+; run: @fib_slots(9) == 34
+; run: @fib_slots(10) == 55
+; run: @fib_slots(11) == 89
+; run: @fib_slots(12) == 144
+; run: @fib_slots(30) == 832040
+; after O2 lacks: stack.slot, i64.load, i64.store
+; after O3 lacks: stack.slot, i64.load, i64.store
+module @fib_slots
+
+export fn @fib_slots(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=8, align=8
+    %v2 = stack.slot size=8, align=8
+    %v3 = stack.slot size=8, align=8
+    %v4 = stack.slot size=8, align=8
+    %v5 = i64.const 0
+    %v6 = i64.const 1
+    i64.store %v1, %v5
+    i64.store %v2, %v6
+    i64.store %v3, %v5
+    br loop
+
+loop:
+    %v11 = i64.load %v3
+    %v12 = i64.cmp.ult %v11, %v0
+    br_if %v12, body, exit
+
+body:
+    %v14 = i64.load %v1
+    %v15 = i64.load %v2
+    %v16 = i64.add %v14, %v15
+    i64.store %v4, %v15
+    %v18 = i64.load %v4
+    i64.store %v1, %v18
+    i64.store %v2, %v16
+    %v21 = i64.load %v3
+    %v22 = i64.add %v21, 1
+    i64.store %v3, %v22
+    br loop
+
+exit:
+    %v25 = i64.load %v1
+    ret %v25
+}

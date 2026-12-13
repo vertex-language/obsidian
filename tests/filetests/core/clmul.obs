@@ -1,0 +1,13 @@
+; Carry-less multiplication (PMULL on AArch64 with +pmull, PCLMULQDQ on x86-64).
+; run: @clmul(0, 0) == 0
+; run: @clmul(1, 1) == 1
+; run: @clmul(11, 13) == 127
+; run: @clmul(3735928559, 3405691582) == 6917256652470551434
+; run: @clmul(1311768467463790320, 1147797409030816545) == 4656854609615655152
+module @clmul
+
+export fn @clmul(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.clmul %v0, %v1
+    ret %v2
+}

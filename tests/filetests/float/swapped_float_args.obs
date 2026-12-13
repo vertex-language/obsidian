@@ -1,0 +1,20 @@
+; Float arguments passed in swapped registers: swap_call_fp(10, 3) calls sub_fp(3, 10) = -7.
+; Arguments and result are f64 bit patterns.
+; run: @swap_call_fp(4621819117588971520, 4613937818241073152) == -4603804719079489536
+module @swapped_args
+
+export fn @sub_fp(%v0: f64, %v1: f64) -> f64 {
+entry:
+    %v2 = f64.sub %v0, %v1
+    ret %v2
+}
+
+export fn @swap_call_fp(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = f64.bitcast %v0
+    %v3 = f64.bitcast %v1
+    %v4 = ptr.sym @sub_fp
+    %v5 = call.indirect %v4(%v3, %v2)
+    %v6 = i64.bitcast %v5
+    ret %v6
+}

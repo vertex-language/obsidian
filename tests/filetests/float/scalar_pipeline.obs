@@ -1,0 +1,37 @@
+; f64 and f32 stores and loads, promotion, int-to-float, sqrt, mul, add, neg, compare and select.
+; Arguments and result are f64 bit patterns: sqrt(144) + 2.5 * 4 + 1.5 = 23.5; the second case is under 10, so 0.
+; run: @fp_pipeline_bits(4639270566145032192, 4612811918334230528, 4, 4609434218613702656) == 4627307879634829312
+; run: @fp_pipeline_bits(4616189618054758400, 4607182418800017408, 2, 4602678819172646912) == 0
+module @fp_pipeline
+
+export fn @fp_pipeline(%v0: f64, %v1: f64, %v2: i64, %v3: f32) -> f64 {
+entry:
+    %v4 = stack.slot size=16, align=8
+    f64.store %v4, %v0
+    f32.store %v4, %v3, offset=8
+    %v7 = f64.load %v4
+    %v8 = f32.load %v4, offset=8
+    %v9 = f64.promote %v8, %v0
+    %v10 = f64.from_int.s %v2, %v0
+    %v11 = f64.sqrt %v7, %v0
+    %v12 = f64.mul %v1, %v10
+    %v13 = f64.add %v11, %v12
+    %v14 = f64.neg %v9
+    %v15 = f64.sub %v13, %v14
+    %v16 = f64.const 10.0
+    %v17 = i1.cmp %v15, %v16
+    %v18 = f64.const 0.0
+    %v19 = f64.select %v17, %v15, %v18
+    ret %v19
+}
+
+export fn @fp_pipeline_bits(%v0: i64, %v1: i64, %v2: i64, %v3: i64) -> i64 {
+entry:
+    %v4 = f64.bitcast %v0
+    %v5 = f64.bitcast %v1
+    %v6 = f64.bitcast %v3
+    %v7 = f32.demote %v6, %v0
+    %v8 = call @fp_pipeline(%v4, %v5, %v2, %v7)
+    %v9 = i64.bitcast %v8
+    ret %v9
+}

@@ -1,0 +1,26 @@
+; A loop with an invariant a * b + c for LICM to hoist: n = 5, a = 3, b = 4, c = 2 gives 5 * 14 + 10.
+; run: @licm_loop(5, 3, 4, 2) == 80
+; run: @licm_loop(0, 3, 4, 2) == 0
+module @licm
+
+export fn @licm_loop(%v0: i64, %v1: i64, %v2: i64, %v3: i64) -> i64 {
+entry:
+    %v6 = i64.const 0
+    %v7 = i64.const 1
+    br hdr(%v6, %v6)
+
+hdr(%v4: i64, %v5: i64):
+    %v9 = i64.cmp.slt %v4, %v0
+    br_if %v9, body, exit
+
+body:
+    %v11 = i64.mul %v1, %v2
+    %v12 = i64.add %v11, %v3
+    %v13 = i64.add %v12, %v4
+    %v14 = i64.add %v5, %v13
+    %v15 = i64.add %v4, %v7
+    br hdr(%v15, %v14)
+
+exit:
+    ret %v5
+}

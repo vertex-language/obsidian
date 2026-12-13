@@ -1,0 +1,23 @@
+; A function that always returns 77 but also stores to a global: constant propagation may use the 77
+; but must keep the call for its side effect. 77 + 123 = 200.
+; run: @run_impure_ipsccp(123) == 200
+module @impure_ipsccp
+
+global @G_LOG: i64 = 0, align=8
+
+local fn @log_and_77(%v0: i64) -> i64 {
+entry:
+    %v1 = ptr.sym @G_LOG
+    i64.store %v1, %v0
+    %v3 = i64.const 77
+    ret %v3
+}
+
+export fn @run_impure_ipsccp(%v0: i64) -> i64 {
+entry:
+    %v1 = call @log_and_77(%v0)
+    %v2 = ptr.sym @G_LOG
+    %v3 = i64.load %v2
+    %v4 = i64.add %v1, %v3
+    ret %v4
+}

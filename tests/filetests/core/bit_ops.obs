@@ -1,0 +1,31 @@
+; popcnt, clz, ctz, rotl, rotr, bit_reverse and byte_swap at their own widths.
+; run: @bit_ops(15728656, -1085102596360827121) == 15742211
+module @bit_ops
+
+export fn @bit_ops(%v0: i32, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.popcnt %v1
+    %v3 = i32.popcnt %v0
+    %v4 = i32.clz %v0
+    %v5 = i32.ctz %v0
+    %v6 = i32.const 4
+    %v7 = i32.rotl %v0, %v6
+    %v8 = i32.rotr %v7, %v6
+    %v9 = i8.const 13
+    %v10 = i8.bit_reverse %v9
+    %v11 = i16.const 4660
+    %v12 = i16.byte_swap %v11
+    %v13 = i64.ext.u %v3
+    %v14 = i64.add %v2, %v13
+    %v15 = i64.ext.u %v4
+    %v16 = i64.add %v14, %v15
+    %v17 = i64.ext.u %v5
+    %v18 = i64.add %v16, %v17
+    %v19 = i64.ext.u %v8
+    %v20 = i64.add %v18, %v19
+    %v21 = i64.ext.u %v10
+    %v22 = i64.add %v20, %v21
+    %v23 = i64.ext.u %v12
+    %v24 = i64.add %v22, %v23
+    ret %v24
+}

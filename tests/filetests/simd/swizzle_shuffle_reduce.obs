@@ -1,0 +1,47 @@
+; Byte swizzle (out-of-range indices give 0), a two-vector shuffle, and signed i32x4 reduce_min/reduce_max.
+; `which` 0 returns max - min of [-10, 32, 5, 12] = 42; 1 and 2 return the shuffled vector's low and high 8 bytes.
+; run: @swizzle_shuffle_reduce(0) == 42
+; run: @swizzle_shuffle_reduce(1) == 3602913031178160680
+; run: @swizzle_shuffle_reduce(2) == 141733920758
+module @swizzle
+
+export fn @swizzle_shuffle_reduce(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=16, align=16
+    %v2 = i64.const 5784376957523072010
+    i64.store %v1, %v2
+    %v4 = i64.const -6875153289140345766
+    i64.store %v1, %v4, offset=8
+    %v6 = stack.slot size=16, align=16
+    %v7 = i64.const 141733920758
+    i64.store %v6, %v7
+    %v9 = i64.const 51539607557
+    i64.store %v6, %v9, offset=8
+    %v11 = stack.slot size=16, align=16
+    %v12 = i64.const 360008724319043587
+    i64.store %v11, %v12
+    %v14 = i64.const 0
+    i64.store %v11, %v14, offset=8
+    %v16 = stack.slot size=16, align=16
+    %v17 = i64.const 0
+    i64.store %v16, %v17
+    %v19 = i64.const 0
+    i64.store %v16, %v19, offset=8
+    %v21 = v128.load %v1
+    %v22 = v128.load %v6
+    %v23 = v128.load %v11
+    %v24 = v128.swizzle %v21, %v23
+    %v25 = v128.shuffle %v24, %v22, [0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]
+    v128.store %v16, %v25
+    %v27 = v128.reduce_min.i32x4.s %v22
+    %v28 = v128.reduce_max.i32x4.s %v22
+    %v29 = i32.sub %v28, %v27
+    %v30 = i64.ext.s %v29
+    %v31 = i64.load %v16
+    %v32 = i64.cmp.eq %v0, 1
+    %v33 = i64.select %v32, %v31, %v30
+    %v34 = i64.load %v16, offset=8
+    %v35 = i64.cmp.eq %v0, 2
+    %v36 = i64.select %v35, %v34, %v33
+    ret %v36
+}

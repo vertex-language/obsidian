@@ -1,0 +1,22 @@
+; A padded struct zero-filled, written, and copied with memcopy: SROA removes both slots at O2.
+; run: @sroa_copy_fill(-12, 1000) == 988
+; after O2 lacks: stack.slot
+module @sroa_copy_fill
+
+export fn @sroa_copy_fill(%v0: i32, %v1: i64) -> i64 {
+entry:
+    %v2 = stack.slot size=24, align=8
+    %v3 = stack.slot size=24, align=8
+    %v4 = i8.const 0
+    mem.fill %v2, %v4, %v24
+    i32.store %v2, %v0
+    i64.store %v2, %v1, offset=8
+    mem.copy %v3, %v2, 24
+    %v9 = i32.load %v3
+    %v10 = i64.ext.s %v9
+    %v11 = i64.load %v3, offset=8
+    %v12 = i64.load %v3, offset=16
+    %v13 = i64.add %v10, %v11
+    %v14 = i64.add %v13, %v12
+    ret %v14
+}

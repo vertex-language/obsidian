@@ -1,0 +1,49 @@
+; Every read-modify-write op, then a failing and a succeeding compare-and-swap.
+; On AArch64 with +lse these become single instructions (LDADDAL, CASAL, ...): `aarch64_lse_and_pmull` in tests/codegen.rs checks that.
+; @rmw_ops() is the sum of the old values and flags * 10000 + the cell's final value (999).
+; run: @rmw_ops() == 12210999
+module @atomics_all_ops
+
+export fn @rmw_ops_on(%v0: ptr) -> i64 {
+entry:
+    %v1 = i64.const 10
+    %v2 = i64.const 3
+    %v3 = i64.const 255
+    %v4 = i64.const 256
+    %v5 = i64.const 15
+    %v6 = i64.const 500
+    %v7 = i64.const 77
+    %v8 = i64.const 999
+    %v9 = i64.atomic.rmw.add.acqrel %v0, %v1
+    %v10 = i64.atomic.rmw.sub.acqrel %v0, %v2
+    %v11 = i64.atomic.rmw.and.acqrel %v0, %v3
+    %v12 = i64.atomic.rmw.or.acqrel %v0, %v4
+    %v13 = i64.atomic.rmw.xor.acqrel %v0, %v5
+    %v14 = i64.atomic.rmw.max_s.acqrel %v0, %v6
+    %v15 = i64.atomic.rmw.xchg.acqrel %v0, %v7
+    %v16, %v17 = i64.atomic.cas.seqcst %v0, %v1, %v8
+    %v18, %v19 = i64.atomic.cas.seqcst %v0, %v7, %v8
+    %v20 = i64.ext.u %v17
+    %v21 = i64.ext.u %v19
+    %v22 = i64.add %v9, %v10
+    %v23 = i64.add %v22, %v14
+    %v24 = i64.add %v23, %v15
+    %v25 = i64.add %v24, %v16
+    %v26 = i64.add %v25, %v18
+    %v27 = i64.add %v26, %v20
+    %v28 = i64.add %v27, %v21
+    ret %v28
+}
+
+export fn @rmw_ops() -> i64 {
+entry:
+    %v0 = stack.slot size=8, align=8
+    %v1 = i64.const 100
+    i64.store %v0, %v1
+    %v3 = call @rmw_ops_on(%v0)
+    %v4 = i64.load %v0
+    %v5 = i64.const 10000
+    %v6 = i64.mul %v3, %v5
+    %v7 = i64.add %v6, %v4
+    ret %v7
+}

@@ -1,0 +1,25 @@
+; Integer and float abs, floor, ceil, trunc and nearest (ties to even: nearest(2.5) = 2).
+; The second argument is an f64 bit pattern.
+; run: @abs_and_rounding(-17, -4610109758557808230) == -56
+; run: @abs_and_rounding(5, 4612811918334230528) == 120
+module @rounding
+
+export fn @abs_and_rounding(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = f64.bitcast %v1
+    %v3 = i64.abs %v0, %v0
+    %v4 = f64.abs %v2, %v0
+    %v5 = f64.floor %v2, %v0
+    %v6 = f64.ceil %v2, %v0
+    %v7 = f64.trunc %v2, %v0
+    %v8 = f64.nearest %v2, %v0
+    %v9 = f64.add %v4, %v5
+    %v10 = f64.add %v6, %v7
+    %v11 = f64.add %v9, %v10
+    %v12 = f64.add %v11, %v8
+    %v13 = f64.const 10.0
+    %v14 = f64.mul %v12, %v13
+    %v15 = i64.from_float.trunc_s %v14, %v0
+    %v16 = i64.add %v3, %v15
+    ret %v16
+}

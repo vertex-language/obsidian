@@ -1,0 +1,29 @@
+; A br_table that jumps straight to the merge block from several entries: mem2reg must split those critical edges.
+; run: @switch_crit_edge(0) == 111
+; run: @switch_crit_edge(1) == 222
+; run: @switch_crit_edge(2) == 77
+; run: @switch_crit_edge(99) == 77
+; after O2 lacks: stack.slot
+module @switch_crit_edge
+
+export fn @switch_crit_edge(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=8, align=8
+    %v2 = i64.const 77
+    i64.store %v1, %v2
+    br_table %v0, default=merge, [0: arm0, 1: arm1, 2: merge]
+
+arm0:
+    %v5 = i64.const 111
+    i64.store %v1, %v5
+    br merge
+
+arm1:
+    %v8 = i64.const 222
+    i64.store %v1, %v8
+    br merge
+
+merge:
+    %v11 = i64.load %v1
+    ret %v11
+}

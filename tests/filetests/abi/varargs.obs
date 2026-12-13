@@ -1,0 +1,69 @@
+; A variadic function (va_start, va_arg, va_end) called with three variadic arguments (all in registers) and ten (some on the stack).
+; The va_list slot is 32 bytes, the largest of any target (x86-64 SysV needs 24).
+; run: @call_va_sum_3(0) == 60
+; run: @call_va_sum_3(1) == 63
+; run: @call_va_sum_10(0) == 550
+; run: @call_va_sum_10(1) == 560
+module @varargs
+
+export fn @va_sum(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=32, align=8
+    va.start %v1
+    %v5 = i64.const 0
+    br loop(%v5, %v5)
+
+loop(%v3: i64, %v4: i64):
+    %v7 = i64.cmp.slt %v3, %v0
+    br_if %v7, body, done
+
+body:
+    %v9 = i64.va.arg %v1
+    %v10 = i64.add %v4, %v9
+    %v11 = i64.add %v3, 1
+    br loop(%v11, %v10)
+
+done:
+    va.end %v1
+    ret %v4
+}
+
+export fn @call_va_sum_3(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.const 3
+    %v2 = i64.const 10
+    %v3 = i64.add %v0, %v2
+    %v4 = i64.const 20
+    %v5 = i64.add %v0, %v4
+    %v6 = i64.const 30
+    %v7 = i64.add %v0, %v6
+    %v8 = call @va_sum(%v1, %v3, %v5, %v7)
+    ret %v8
+}
+
+export fn @call_va_sum_10(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.const 10
+    %v2 = i64.const 10
+    %v3 = i64.add %v0, %v2
+    %v4 = i64.const 20
+    %v5 = i64.add %v0, %v4
+    %v6 = i64.const 30
+    %v7 = i64.add %v0, %v6
+    %v8 = i64.const 40
+    %v9 = i64.add %v0, %v8
+    %v10 = i64.const 50
+    %v11 = i64.add %v0, %v10
+    %v12 = i64.const 60
+    %v13 = i64.add %v0, %v12
+    %v14 = i64.const 70
+    %v15 = i64.add %v0, %v14
+    %v16 = i64.const 80
+    %v17 = i64.add %v0, %v16
+    %v18 = i64.const 90
+    %v19 = i64.add %v0, %v18
+    %v20 = i64.const 100
+    %v21 = i64.add %v0, %v20
+    %v22 = call @va_sum(%v1, %v3, %v5, %v7, %v9, %v11, %v13, %v15, %v17, %v19, %v21)
+    ret %v22
+}

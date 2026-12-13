@@ -1,0 +1,18 @@
+; A runtime-sized stack allocation (stack.alloc_dyn).
+; run: @dyn_alloca_sum(16) == 42
+; run: @dyn_alloca_sum(4096) == 42
+module @dyn_alloca
+
+export fn @dyn_alloca_sum(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.shl %v0, 3
+    %v2 = stack.alloc_dyn %v1, align=16
+    %v3 = i64.const 11
+    %v4 = i64.const 31
+    i64.store %v2, %v3
+    i64.store %v2, %v4, offset=8
+    %v7 = i64.load %v2
+    %v8 = i64.load %v2, offset=8
+    %v9 = i64.add %v7, %v8
+    ret %v9
+}

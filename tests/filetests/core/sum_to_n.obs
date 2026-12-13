@@ -1,0 +1,20 @@
+; A loop carried in block parameters: sums 0..n.
+; run: @sum_to_n(100) == 4950
+; run: @sum_to_n(1000) == 499500
+; run: @sum_to_n(1) == 0
+module @sum_to_n
+
+export fn @sum_to_n(%v0: i64) -> i64 {
+entry:
+    %v4 = i64.const 0
+    br loop(%v4, %v4)
+
+loop(%v1: i64, %v2: i64):
+    %v6 = i64.add %v2, %v1
+    %v7 = i64.add %v1, 1
+    %v8 = i64.cmp.ult %v7, %v0
+    br_if %v8, loop(%v7, %v6), exit(%v6)
+
+exit(%v3: i64):
+    ret %v3
+}

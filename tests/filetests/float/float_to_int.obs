@@ -1,0 +1,20 @@
+; Truncating f64-to-signed and f32-to-unsigned conversions: trunc(-42.9) + trunc(100.75) = 58.
+; run: @float_to_int_bits(-4592137581294832845, 4636790067912769536) == 58
+module @float_to_int
+
+export fn @float_to_int(%v0: f64, %v1: f32) -> i64 {
+entry:
+    %v2 = i64.from_float.trunc_s %v0, %v0
+    %v3 = i64.from_float.trunc_u %v1, %v0
+    %v4 = i64.add %v2, %v3
+    ret %v4
+}
+
+export fn @float_to_int_bits(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = f64.bitcast %v0
+    %v3 = f64.bitcast %v1
+    %v4 = f32.demote %v3, %v0
+    %v5 = call @float_to_int(%v2, %v4)
+    ret %v5
+}

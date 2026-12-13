@@ -1,0 +1,32 @@
+; Four f64 values live across two calls to a function that clobbers the caller-saved float registers,
+; so they need callee-saved registers (d8-d15 on AArch64; on x86-64 every xmm is caller-saved, so they spill).
+; Arguments and result are f64 bit patterns: 22 + 6.5 - 2.5 = 26.
+; run: @fp_across_calls(4621819117588971520, 4611686018427387904, 4618441417868443648, 4616189618054758400) == 4628011567076605952
+module @fp_across_calls
+
+export inline(never) fn @fp_clobber(%v0: f64, %v1: f64) -> f64 {
+entry:
+    %v2 = f64.const 1.5
+    %v3 = f64.const 2.5
+    %v4 = f64.add %v0, %v2
+    %v5 = f64.mul %v1, %v3
+    %v6 = f64.sub %v4, %v5
+    ret %v6
+}
+
+export fn @fp_across_calls(%v0: i64, %v1: i64, %v2: i64, %v3: i64) -> i64 {
+entry:
+    %v4 = f64.bitcast %v0
+    %v5 = f64.bitcast %v1
+    %v6 = f64.bitcast %v2
+    %v7 = f64.bitcast %v3
+    %v8 = call @fp_clobber(%v4, %v5)
+    %v9 = call @fp_clobber(%v6, %v7)
+    %v10 = f64.add %v4, %v5
+    %v11 = f64.add %v6, %v7
+    %v12 = f64.add %v10, %v11
+    %v13 = f64.add %v12, %v8
+    %v14 = f64.add %v13, %v9
+    %v15 = i64.bitcast %v14
+    ret %v15
+}

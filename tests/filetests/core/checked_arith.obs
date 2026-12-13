@@ -1,0 +1,39 @@
+; Overflow flags from signed add, unsigned sub, signed and unsigned mul, picked by a switch.
+; Mode 0: add, signed. 1: sub, unsigned. 2: mul, signed. Anything else: mul, unsigned.
+; run: @overflows(100, 200, 0) == 0
+; run: @overflows(9223372036854775807, 1, 0) == 1
+; run: @overflows(-9223372036854775808, -1, 0) == 1
+; run: @overflows(10, 10, 1) == 0
+; run: @overflows(10, 11, 1) == 1
+; run: @overflows(0, 1, 1) == 1
+; run: @overflows(1000000, -1000000, 2) == 0
+; run: @overflows(9223372036854775807, 2, 2) == 1
+; run: @overflows(-9223372036854775808, -1, 2) == 1
+; run: @overflows(1000000, 1000000, 99) == 0
+; run: @overflows(-1, 2, 99) == 1
+module @checked_arith
+
+export fn @overflows(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    br_table %v2, default=mul_u, [0: add_s, 1: sub_u, 2: mul_s]
+
+add_s:
+    %v4, %v5 = i64.add.ovf_s %v0, %v1
+    %v6 = i64.ext.u %v5
+    ret %v6
+
+sub_u:
+    %v8, %v9 = i64.sub.ovf_u %v0, %v1
+    %v10 = i64.ext.u %v9
+    ret %v10
+
+mul_s:
+    %v12, %v13 = i64.mul.ovf_s %v0, %v1
+    %v14 = i64.ext.u %v13
+    ret %v14
+
+mul_u:
+    %v16, %v17 = i64.mul.ovf_u %v0, %v1
+    %v18 = i64.ext.u %v17
+    ret %v18
+}

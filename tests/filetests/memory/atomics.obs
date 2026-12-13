@@ -1,0 +1,53 @@
+; Atomic store, load, fence, spin hint, read-modify-writes and compare-and-swap on one cell.
+; @atomics() is the sum of the values the operations saw (448) * 1000 + the cell's final value (200).
+; run: @atomics() == 448200
+module @atomics
+
+export fn @atomics_on(%v0: ptr) -> i64 {
+entry:
+    %v1 = i64.const 10
+    i64.atomic.store.release %v0, %v1
+    mem.fence.seqcst
+    cpu.spin_hint
+    %v5 = i64.atomic.load.acquire %v0
+    %v6 = i64.const 5
+    %v7 = i64.atomic.rmw.add.acqrel %v0, %v6
+    %v8 = i64.const 3
+    %v9 = i64.atomic.rmw.sub.acqrel %v0, %v8
+    %v10 = i64.const 48
+    %v11 = i64.atomic.rmw.or.acqrel %v0, %v10
+    %v12 = i64.const 15
+    %v13 = i64.atomic.rmw.xor.acqrel %v0, %v12
+    %v14 = i64.const 100
+    %v15 = i64.atomic.rmw.max_s.acqrel %v0, %v14
+    %v16 = i64.const 99
+    %v17 = i64.const 777
+    %v18, %v19 = i64.atomic.cas.seqcst %v0, %v16, %v17
+    %v20 = i64.const 200
+    %v21, %v22 = i64.atomic.cas.seqcst %v0, %v14, %v20
+    %v23 = i64.atomic.load.seqcst %v0
+    %v24 = i64.ext.u %v19
+    %v25 = i64.ext.u %v22
+    %v26 = i64.add %v5, %v7
+    %v27 = i64.add %v26, %v9
+    %v28 = i64.add %v27, %v11
+    %v29 = i64.add %v28, %v18
+    %v30 = i64.add %v29, %v21
+    %v31 = i64.add %v30, %v23
+    %v32 = i64.add %v31, %v24
+    %v33 = i64.add %v32, %v25
+    ret %v33
+}
+
+export fn @atomics() -> i64 {
+entry:
+    %v0 = stack.slot size=8, align=8
+    %v1 = i64.const 0
+    i64.store %v0, %v1
+    %v3 = call @atomics_on(%v0)
+    %v4 = i64.load %v0
+    %v5 = i64.const 1000
+    %v6 = i64.mul %v3, %v5
+    %v7 = i64.add %v6, %v4
+    ret %v7
+}

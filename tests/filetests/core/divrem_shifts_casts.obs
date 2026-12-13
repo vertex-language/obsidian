@@ -1,0 +1,28 @@
+; Signed division and remainder, variable shifts, truncation, both extensions, and a memcopy.
+; -100 / 7 = -14 and -100 % 7 = -2, so the result is -14 + -2 + 254.
+; run: @divrem_shifts_casts(-100, 7, 2) == 238
+; run: @divrem_shifts_casts(100, 7, 3) == 18
+module @divrem
+
+export fn @divrem_shifts_casts(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    %v3 = i64.div.s %v0, %v1
+    %v4 = i64.rem.s %v0, %v1
+    %v5 = i64.shl %v3, %v2
+    %v6 = i64.shr.s %v5, %v2
+    %v7 = i8.trunc %v4
+    %v8 = i64.ext.s %v7
+    %v9 = i64.ext.u %v7
+    %v10 = stack.slot size=24, align=8
+    %v11 = stack.slot size=24, align=8
+    i64.store %v10, %v6
+    i64.store %v10, %v8, offset=8
+    i64.store %v10, %v9, offset=16
+    mem.copy %v11, %v10, 24
+    %v16 = i64.load %v11
+    %v17 = i64.load %v11, offset=8
+    %v18 = i64.load %v11, offset=16
+    %v19 = i64.add %v16, %v17
+    %v20 = i64.add %v19, %v18
+    ret %v20
+}

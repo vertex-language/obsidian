@@ -1,0 +1,40 @@
+; Direct and indirect calls with landing pads that return (i64, f64) and (f64, i64) pairs, on the normal path.
+; 100 + 11 + 29 = 140, and (3.25 * 2) + 0.5 = 7.0 (as f64 bits). tests/jit.rs checks the two call sites in the unwind table.
+; run: @run_unwind_pairs(100, 4614500768194494464, 0) == 140
+; run: @run_unwind_pairs(100, 4614500768194494464, 1) == 4619567317775286272
+module @unwind_pairs
+
+export fn @mix_if_unwind(%v0: i64, %v1: f64) -> (i64, f64) {
+entry:
+    %v2 = i64.add %v0, 11
+    %v3 = f64.add %v1, %v1
+    ret %v2, %v3
+}
+
+export fn @mix_fi_unwind(%v0: f64, %v1: i64) -> (f64, i64) {
+entry:
+    %v2 = f64.const 0.5
+    %v3 = f64.add %v0, %v2
+    %v4 = i64.add %v1, 29
+    ret %v3, %v4
+}
+
+export fn @run_unwind_pairs(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    %v3 = f64.bitcast %v1
+    %v4, %v5 = call.unwind @mix_if_unwind(%v0, %v3) : (i64, f64) -> cont1, unwind lpad
+
+cont1:
+    %v6 = ptr.sym @mix_fi_unwind
+    %v7, %v8 = call.indirect.unwind %v6(%v5, %v4) : (f64, i64) -> cont2, unwind lpad
+
+cont2:
+    %v9 = i64.bitcast %v7
+    %v10 = i64.cmp.eq %v2, 1
+    %v11 = i64.select %v10, %v9, %v8
+    ret %v11
+
+lpad:
+    %v13 = i64.const -1
+    ret %v13
+}

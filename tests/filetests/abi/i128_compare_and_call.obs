@@ -1,0 +1,39 @@
+; i128 stack slot, signed/unsigned/equal compares, select, truncation and a call returning i128.
+; The low three bits of the result are the compare flags (slt, ult, eq) xor'd in.
+; run: @i128_cmp_and_call(-5, 10) == 31
+; run: @i128_cmp_and_call(10, 10) == 14
+module @i128_cmp
+
+local fn @i128_arith(%v0: i128, %v1: i128) -> i128 {
+entry:
+    %v2 = i128.add %v0, %v1
+    %v3 = i128.const 3
+    %v4 = i128.mul %v2, %v3
+    %v5 = i128.xor %v0, %v1
+    %v6 = i128.sub %v4, %v5
+    ret %v6
+}
+
+export fn @i128_cmp_and_call(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i128.ext.s %v0
+    %v3 = i128.ext.s %v1
+    %v4 = stack.slot size=16, align=16
+    i128.store %v4, %v2
+    %v6 = i128.load %v4
+    %v7 = call @i128_arith(%v6, %v3)
+    %v8 = i128.cmp.slt %v2, %v3
+    %v9 = i128.cmp.ult %v2, %v3
+    %v10 = i128.cmp.eq %v2, %v3
+    %v11 = i128.select %v8, %v7, %v3
+    %v12 = i64.trunc %v11
+    %v13 = i64.ext.u %v8
+    %v14 = i64.ext.u %v9
+    %v15 = i64.ext.u %v10
+    %v16 = i64.shl %v14, 1
+    %v17 = i64.shl %v15, 2
+    %v18 = i64.or %v13, %v16
+    %v19 = i64.or %v18, %v17
+    %v20 = i64.xor %v12, %v19
+    ret %v20
+}

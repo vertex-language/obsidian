@@ -1,0 +1,31 @@
+; Stack slots of 1, 2, 4 and 16 bytes, narrow stores and sign-extending loads.
+; run: @slots_and_subwords(50000, 10000) == 19680
+; run: @slots_and_subwords(0, 0) == -40320
+module @stack_slots
+
+export fn @slots_and_subwords(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = stack.slot size=1, align=1
+    %v3 = stack.slot size=2, align=2
+    %v4 = stack.slot size=4, align=4
+    %v5 = stack.slot size=16, align=8
+    %v6 = i8.const -20
+    i8.store %v2, %v6
+    %v8 = i16.const -300
+    i16.store %v3, %v8
+    %v10 = i32.const -40000
+    i32.store %v4, %v10
+    i64.store %v5, %v0
+    i64.store %v5, %v1, offset=8
+    %v14 = i64.load.ext_s8 %v2
+    %v15 = i64.load.ext_s16 %v3
+    %v16 = i64.load.ext_s32 %v4
+    %v17 = ptr.add %v5, 8
+    %v18 = i64.load %v5
+    %v19 = i64.load %v17
+    %v20 = i64.add %v18, %v19
+    %v21 = i64.add %v20, %v14
+    %v22 = i64.add %v21, %v15
+    %v23 = i64.add %v22, %v16
+    ret %v23
+}

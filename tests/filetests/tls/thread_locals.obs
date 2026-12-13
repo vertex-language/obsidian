@@ -1,0 +1,22 @@
+; An initialized and a zero thread-local, read and written with the target's default TLS model.
+; The run lines run in order: 1000 + 5 + 1, then 1005 + 10 + 2.
+; run: @bump(5) == 1006
+; run: @bump(10) == 1017
+module @thread_locals
+
+tls @TL_COUNTER: [8 x i8], align=8
+tls @TL_ZERO: [8 x i8], align=8
+
+export fn @bump(%v0: i64) -> i64 {
+entry:
+    %v1 = ptr.sym @TL_COUNTER
+    %v2 = ptr.sym @TL_ZERO
+    %v3 = i64.load %v1
+    %v4 = i64.add %v3, %v0
+    i64.store %v1, %v4
+    %v6 = i64.load %v2
+    %v7 = i64.add %v6, 1
+    i64.store %v2, %v7
+    %v9 = i64.add %v4, %v7
+    ret %v9
+}

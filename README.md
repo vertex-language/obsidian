@@ -174,9 +174,17 @@ cargo test --workspace
 cargo check --features jit
 ```
 
-The end-to-end tests in `tests/e2e_macos/` build, link and run real programs on
-AArch64 macOS. On x86-64 Unix hosts, `tests/jit_x86_64.rs` runs JIT-compiled
-code instead.
+The integration tests are written once and built for every supported target;
+each runs on whatever this machine can run (the JIT on the host, linked
+executables through the host C compiler, other targets through qemu if installed):
+
+- `tests/filetests/`: `.obs` files with `; run:` lines, checked at several
+  optimization levels on all targets (`tests/filetests.rs` documents the directives;
+  `FILETEST=<substring>` filters, `FILETEST_TIMEOUT=<secs>` sets the per-file limit).
+- `tests/jit.rs`, `link.rs`, `debug.rs`, `codegen.rs`, `gpu.rs`: checks that need Rust
+  on the other side (ABI calls, linking, debug info, instruction selection, GPU).
+
+See [`tests/README.md`](tests/README.md) for the layout and how to add a test.
 
 ## Docs
 

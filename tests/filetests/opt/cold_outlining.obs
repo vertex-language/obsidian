@@ -1,0 +1,42 @@
+; Unlikely blocks outlined into their own functions at Oz (min-size functions), run down both paths.
+; Cold path for -3: (-3 - 1) * -3 + 7 + 3 = 22.
+; opt: O0 O2 Oz
+; run: @oz_checked(5) == 105
+; run: @oz_checked(-3) == 22
+; run: @oz_hot_no_trap(33) == 42
+module @cold_outline
+
+export opt(minsize) fn @oz_checked(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.const 0
+    %v2 = i64.cmp.sge %v0, %v1
+    br_if.likely %v2, hot, cold
+
+hot:
+    %v4 = i64.add %v0, 100
+    ret %v4
+
+cold:
+    %v6 = i64.add %v0, -1
+    %v7 = i64.mul %v6, %v0
+    %v8 = i64.add %v7, 7
+    %v9 = i64.sub %v8, %v0
+    ret %v9
+}
+
+export opt(minsize) fn @oz_hot_no_trap(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.const 0
+    %v2 = i64.cmp.sgt %v0, %v1
+    br_if.likely %v2, hot, cold_trap
+
+hot:
+    %v4 = i64.add %v0, 9
+    ret %v4
+
+cold_trap:
+    %v6 = i64.add %v0, 1
+    %v7 = i64.mul %v6, %v0
+    %v8 = i64.add %v7, 3
+    trap unreachable
+}

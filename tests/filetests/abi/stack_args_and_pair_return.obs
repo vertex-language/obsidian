@@ -1,0 +1,37 @@
+; Ten arguments, so some go on the stack, through an indirect call that returns a pair.
+; For base 10: the first eight sum to 108 and the last two to 37, so 108 + 3700.
+; run: @call_ten_args(10) == 3808
+; run: @call_ten_args(0) == 1728
+module @stack_args
+
+export fn @ten_args_pair(%v0: i64, %v1: i64, %v2: i64, %v3: i64, %v4: i64, %v5: i64, %v6: i64, %v7: i64, %v8: i64, %v9: i64) -> (i64, i64) {
+entry:
+    %v10 = i64.add %v0, %v1
+    %v11 = i64.add %v10, %v2
+    %v12 = i64.add %v11, %v3
+    %v13 = i64.add %v12, %v4
+    %v14 = i64.add %v13, %v5
+    %v15 = i64.add %v14, %v6
+    %v16 = i64.add %v15, %v7
+    %v17 = i64.add %v8, %v9
+    ret %v16, %v17
+}
+
+export fn @call_ten_args(%v0: i64) -> i64 {
+entry:
+    %v1 = ptr.sym @ten_args_pair
+    %v2 = i64.add %v0, 1
+    %v3 = i64.add %v0, 2
+    %v4 = i64.add %v0, 3
+    %v5 = i64.add %v0, 4
+    %v6 = i64.add %v0, 5
+    %v7 = i64.add %v0, 6
+    %v8 = i64.add %v0, 7
+    %v9 = i64.add %v0, 8
+    %v10 = i64.add %v0, 9
+    %v11, %v12 = call.indirect %v1(%v0, %v2, %v3, %v4, %v5, %v6, %v7, %v8, %v9, %v10) -> (i64, i64)
+    %v13 = i64.const 100
+    %v14 = i64.mul %v12, %v13
+    %v15 = i64.add %v11, %v14
+    ret %v15
+}

@@ -1,0 +1,69 @@
+; A 24-byte byval aggregate (the callee's writes don't reach the caller's copy), a sign-extended i8 argument,
+; and four- and three-float returns (homogeneous float aggregates on AArch64).
+; `which`: 0 gives 10 + 20 + 30 - 5 + 10 = 65; 1 to 4 give the bits of 9.0, 5.0, 7.0 and 1.5.
+; run: @byval_and_hfa(10, 20, 30, 0) == 65
+; run: @byval_and_hfa(10, 20, 30, 1) == 4621256167635550208
+; run: @byval_and_hfa(10, 20, 30, 2) == 4617315517961601024
+; run: @byval_and_hfa(10, 20, 30, 3) == 4619567317775286272
+; run: @byval_and_hfa(10, 20, 30, 4) == 4609434218613702656
+module @byval_hfa
+
+export fn @consume_vec3_byval(%v0: ptr, %v1: i8) -> i64 {
+entry:
+    %v2 = i64.load %v0
+    %v3 = i64.load %v0, offset=8
+    %v4 = i64.load %v0, offset=16
+    %v5 = i64.const 999999
+    i64.store %v0, %v5
+    %v7 = i64.ext.s %v1
+    %v8 = i64.add %v2, %v3
+    %v9 = i64.add %v8, %v4
+    %v10 = i64.add %v9, %v7
+    ret %v10
+}
+
+export fn @rotate_hfa4(%v0: f64, %v1: f64, %v2: f64, %v3: f64) -> (f64, f64, f64, f64) {
+entry:
+    ret %v1, %v2, %v3, %v0
+}
+
+export fn @scale_hfa3(%v0: f64, %v1: f64, %v2: f64) -> (f64, f64, f64) {
+entry:
+    %v3 = f64.const 2.0
+    %v4 = f64.mul %v0, %v3
+    %v5 = f64.mul %v1, %v3
+    %v6 = f64.mul %v2, %v3
+    ret %v6, %v4, %v5
+}
+
+export fn @byval_and_hfa(%v0: i64, %v1: i64, %v2: i64, %v3: i64) -> i64 {
+entry:
+    %v4 = stack.slot size=24, align=8
+    i64.store %v4, %v0
+    i64.store %v4, %v1, offset=8
+    i64.store %v4, %v2, offset=16
+    %v8 = i8.const -5
+    %v9 = call @consume_vec3_byval(%v4, %v8)
+    %v10 = i64.load %v4
+    %v11 = i64.add %v9, %v10
+    %v12 = f64.const 1.5
+    %v13 = f64.const 2.5
+    %v14 = f64.const 3.5
+    %v15 = f64.const 4.5
+    %v16, %v17, %v18, %v19 = call @rotate_hfa4(%v12, %v13, %v14, %v15) -> (f64, f64, f64, f64)
+    %v20 = ptr.sym @scale_hfa3
+    %v21, %v22, %v23 = call.indirect %v20(%v16, %v17, %v18) -> (f64, f64, f64)
+    %v24 = i64.bitcast %v21
+    %v25 = i64.cmp.eq %v3, 1
+    %v26 = i64.select %v25, %v24, %v11
+    %v27 = i64.bitcast %v22
+    %v28 = i64.cmp.eq %v3, 2
+    %v29 = i64.select %v28, %v27, %v26
+    %v30 = i64.bitcast %v23
+    %v31 = i64.cmp.eq %v3, 3
+    %v32 = i64.select %v31, %v30, %v29
+    %v33 = i64.bitcast %v19
+    %v34 = i64.cmp.eq %v3, 4
+    %v35 = i64.select %v34, %v33, %v32
+    ret %v35
+}

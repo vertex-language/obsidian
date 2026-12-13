@@ -1,0 +1,76 @@
+; A dense switch on keys 10..=19 with a hole at 15: a jump table on targets that build one.
+; run: @dense_switch(8, 1000) == 999
+; run: @dense_switch(9, 1000) == 999
+; run: @dense_switch(10, 1000) == 1011
+; run: @dense_switch(11, 1000) == 1022
+; run: @dense_switch(12, 1000) == 1033
+; run: @dense_switch(13, 1000) == 1044
+; run: @dense_switch(14, 1000) == 1055
+; run: @dense_switch(15, 1000) == 999
+; run: @dense_switch(16, 1000) == 1077
+; run: @dense_switch(17, 1000) == 1088
+; run: @dense_switch(18, 1000) == 1099
+; run: @dense_switch(19, 1000) == 1110
+; run: @dense_switch(20, 1000) == 999
+; run: @dense_switch(21, 1000) == 999
+; run: @dense_switch(22, 1000) == 999
+module @dense_switch
+
+export fn @dense_switch(%v0: i64, %v1: i64) -> i64 {
+entry:
+    br_table %v0, default=def, [10: c0, 11: c1, 12: c2, 13: c3, 14: c4, 16: c6, 17: c7, 18: c8, 19: c9]
+
+def:
+    %v3 = i64.add %v1, -1
+    ret %v3
+
+c0:
+    %v5 = i64.const 11
+    %v6 = i64.add %v1, %v5
+    ret %v6
+
+c1:
+    %v8 = i64.const 22
+    %v9 = i64.add %v1, %v8
+    ret %v9
+
+c2:
+    %v11 = i64.const 33
+    %v12 = i64.add %v1, %v11
+    ret %v12
+
+c3:
+    %v14 = i64.const 44
+    %v15 = i64.add %v1, %v14
+    ret %v15
+
+c4:
+    %v17 = i64.const 55
+    %v18 = i64.add %v1, %v17
+    ret %v18
+
+c5:
+    %v20 = i64.const 66
+    %v21 = i64.add %v1, %v20
+    ret %v21
+
+c6:
+    %v23 = i64.const 77
+    %v24 = i64.add %v1, %v23
+    ret %v24
+
+c7:
+    %v26 = i64.const 88
+    %v27 = i64.add %v1, %v26
+    ret %v27
+
+c8:
+    %v29 = i64.const 99
+    %v30 = i64.add %v1, %v29
+    ret %v30
+
+c9:
+    %v32 = i64.const 110
+    %v33 = i64.add %v1, %v32
+    ret %v33
+}

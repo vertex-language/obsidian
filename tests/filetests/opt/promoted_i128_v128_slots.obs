@@ -1,0 +1,52 @@
+; i128 and v128 stack slots promoted to loop block parameters, with the two vectors swapped every iteration.
+; n = 5 adds 10, 20, 10, 20, 10 and ends with va = 20; n = 4 adds 60 and ends with va = 10.
+; run: @loop_i128_v128_slots(5) == 90
+; run: @loop_i128_v128_slots(4) == 70
+; after O2 lacks: stack.slot
+module @slots_16b
+
+export fn @loop_i128_v128_slots(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=8, align=8
+    %v2 = stack.slot size=16, align=16
+    %v3 = stack.slot size=16, align=16
+    %v4 = stack.slot size=16, align=16
+    %v5 = i64.const 0
+    %v6 = i128.const 0
+    %v7 = i64.const 10
+    %v8 = i64.const 20
+    %v9 = v128.splat.i64x2 %v7
+    %v10 = v128.splat.i64x2 %v8
+    i64.store %v1, %v5
+    i128.store %v2, %v6
+    v128.store %v3, %v9
+    v128.store %v4, %v10
+    br hdr
+
+hdr:
+    %v16 = i64.load %v1
+    %v17 = i64.cmp.slt %v16, %v0
+    br_if %v17, body, exit
+
+body:
+    %v19 = i128.load %v2
+    %v20 = v128.load %v3
+    %v21 = v128.load %v4
+    %v22 = v128.extract_lane.i64x2 %v20, 0
+    %v23 = i128.ext.u %v22
+    %v24 = i128.add %v19, %v23
+    v128.store %v3, %v21
+    v128.store %v4, %v20
+    i128.store %v2, %v24
+    %v28 = i64.add %v16, 1
+    i64.store %v1, %v28
+    br hdr
+
+exit:
+    %v31 = i128.load %v2
+    %v32 = i64.trunc %v31
+    %v33 = v128.load %v3
+    %v34 = v128.extract_lane.i64x2 %v33, 1
+    %v35 = i64.add %v32, %v34
+    ret %v35
+}

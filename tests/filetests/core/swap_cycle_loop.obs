@@ -1,0 +1,21 @@
+; A loop whose backedge swaps two block parameters: a two-element move cycle.
+; run: @swap_loop(111, 222, 0) == 111
+; run: @swap_loop(111, 222, 1) == 222
+; run: @swap_loop(111, 222, 2) == 111
+; run: @swap_loop(111, 222, 7) == 222
+; run: @swap_loop(111, 222, 8) == 111
+module @swap_loop
+
+export fn @swap_loop(%v0: i64, %v1: i64, %v2: i64) -> i64 {
+entry:
+    %v7 = i64.const 0
+    br loop(%v0, %v1, %v7)
+
+loop(%v3: i64, %v4: i64, %v5: i64):
+    %v9 = i64.cmp.ult %v5, %v2
+    %v10 = i64.add %v5, 1
+    br_if %v9, loop(%v4, %v3, %v10), exit(%v3)
+
+exit(%v6: i64):
+    ret %v6
+}

@@ -1,0 +1,2575 @@
+; Adjacent 8-byte loads and stores at offsets past 64 KiB in a 70 KB frame.
+; AArch64 pairs them into LDP/STP; an offset narrowed to 16 bits used to wrap below sp.
+; run: @adjacent_loads(1000003, 7) == 5914744887898528784
+; run: @adjacent_stores(1000003, 7) == 5914744887898528784
+module @large_frame
+
+export fn @adjacent_loads(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = stack.slot size=70000, align=16
+    %v3 = i64.const 0
+    %v4 = ptr.add %v2, 64960
+    i64.store %v4, %v1, offset=8
+    i64.store %v4, %v0
+    %v7 = i64.load %v4
+    %v8 = i64.load %v4, offset=8
+    %v9 = i64.const 3
+    %v10 = i64.const 0
+    %v11 = i64.add %v10, %v7
+    %v12 = i64.sub %v11, %v8
+    %v13 = ptr.add %v2, 64968
+    i64.store %v13, %v1, offset=8
+    i64.store %v13, %v0
+    %v16 = i64.load %v13
+    %v17 = i64.load %v13, offset=8
+    %v18 = i64.const 3
+    %v19 = i64.mul %v12, %v18
+    %v20 = i64.add %v19, %v16
+    %v21 = i64.sub %v20, %v17
+    %v22 = ptr.add %v2, 64976
+    i64.store %v22, %v1, offset=8
+    i64.store %v22, %v0
+    %v25 = i64.load %v22
+    %v26 = i64.load %v22, offset=8
+    %v27 = i64.const 3
+    %v28 = i64.mul %v21, %v27
+    %v29 = i64.add %v28, %v25
+    %v30 = i64.sub %v29, %v26
+    %v31 = ptr.add %v2, 64984
+    i64.store %v31, %v1, offset=8
+    i64.store %v31, %v0
+    %v34 = i64.load %v31
+    %v35 = i64.load %v31, offset=8
+    %v36 = i64.const 3
+    %v37 = i64.mul %v30, %v36
+    %v38 = i64.add %v37, %v34
+    %v39 = i64.sub %v38, %v35
+    %v40 = ptr.add %v2, 64992
+    i64.store %v40, %v1, offset=8
+    i64.store %v40, %v0
+    %v43 = i64.load %v40
+    %v44 = i64.load %v40, offset=8
+    %v45 = i64.const 3
+    %v46 = i64.mul %v39, %v45
+    %v47 = i64.add %v46, %v43
+    %v48 = i64.sub %v47, %v44
+    %v49 = ptr.add %v2, 65000
+    i64.store %v49, %v1, offset=8
+    i64.store %v49, %v0
+    %v52 = i64.load %v49
+    %v53 = i64.load %v49, offset=8
+    %v54 = i64.const 3
+    %v55 = i64.mul %v48, %v54
+    %v56 = i64.add %v55, %v52
+    %v57 = i64.sub %v56, %v53
+    %v58 = ptr.add %v2, 65008
+    i64.store %v58, %v1, offset=8
+    i64.store %v58, %v0
+    %v61 = i64.load %v58
+    %v62 = i64.load %v58, offset=8
+    %v63 = i64.const 3
+    %v64 = i64.mul %v57, %v63
+    %v65 = i64.add %v64, %v61
+    %v66 = i64.sub %v65, %v62
+    %v67 = ptr.add %v2, 65016
+    i64.store %v67, %v1, offset=8
+    i64.store %v67, %v0
+    %v70 = i64.load %v67
+    %v71 = i64.load %v67, offset=8
+    %v72 = i64.const 3
+    %v73 = i64.mul %v66, %v72
+    %v74 = i64.add %v73, %v70
+    %v75 = i64.sub %v74, %v71
+    %v76 = ptr.add %v2, 65024
+    i64.store %v76, %v1, offset=8
+    i64.store %v76, %v0
+    %v79 = i64.load %v76
+    %v80 = i64.load %v76, offset=8
+    %v81 = i64.const 3
+    %v82 = i64.mul %v75, %v81
+    %v83 = i64.add %v82, %v79
+    %v84 = i64.sub %v83, %v80
+    %v85 = ptr.add %v2, 65032
+    i64.store %v85, %v1, offset=8
+    i64.store %v85, %v0
+    %v88 = i64.load %v85
+    %v89 = i64.load %v85, offset=8
+    %v90 = i64.const 3
+    %v91 = i64.mul %v84, %v90
+    %v92 = i64.add %v91, %v88
+    %v93 = i64.sub %v92, %v89
+    %v94 = ptr.add %v2, 65040
+    i64.store %v94, %v1, offset=8
+    i64.store %v94, %v0
+    %v97 = i64.load %v94
+    %v98 = i64.load %v94, offset=8
+    %v99 = i64.const 3
+    %v100 = i64.mul %v93, %v99
+    %v101 = i64.add %v100, %v97
+    %v102 = i64.sub %v101, %v98
+    %v103 = ptr.add %v2, 65048
+    i64.store %v103, %v1, offset=8
+    i64.store %v103, %v0
+    %v106 = i64.load %v103
+    %v107 = i64.load %v103, offset=8
+    %v108 = i64.const 3
+    %v109 = i64.mul %v102, %v108
+    %v110 = i64.add %v109, %v106
+    %v111 = i64.sub %v110, %v107
+    %v112 = ptr.add %v2, 65056
+    i64.store %v112, %v1, offset=8
+    i64.store %v112, %v0
+    %v115 = i64.load %v112
+    %v116 = i64.load %v112, offset=8
+    %v117 = i64.const 3
+    %v118 = i64.mul %v111, %v117
+    %v119 = i64.add %v118, %v115
+    %v120 = i64.sub %v119, %v116
+    %v121 = ptr.add %v2, 65064
+    i64.store %v121, %v1, offset=8
+    i64.store %v121, %v0
+    %v124 = i64.load %v121
+    %v125 = i64.load %v121, offset=8
+    %v126 = i64.const 3
+    %v127 = i64.mul %v120, %v126
+    %v128 = i64.add %v127, %v124
+    %v129 = i64.sub %v128, %v125
+    %v130 = ptr.add %v2, 65072
+    i64.store %v130, %v1, offset=8
+    i64.store %v130, %v0
+    %v133 = i64.load %v130
+    %v134 = i64.load %v130, offset=8
+    %v135 = i64.const 3
+    %v136 = i64.mul %v129, %v135
+    %v137 = i64.add %v136, %v133
+    %v138 = i64.sub %v137, %v134
+    %v139 = ptr.add %v2, 65080
+    i64.store %v139, %v1, offset=8
+    i64.store %v139, %v0
+    %v142 = i64.load %v139
+    %v143 = i64.load %v139, offset=8
+    %v144 = i64.const 3
+    %v145 = i64.mul %v138, %v144
+    %v146 = i64.add %v145, %v142
+    %v147 = i64.sub %v146, %v143
+    %v148 = ptr.add %v2, 65088
+    i64.store %v148, %v1, offset=8
+    i64.store %v148, %v0
+    %v151 = i64.load %v148
+    %v152 = i64.load %v148, offset=8
+    %v153 = i64.const 3
+    %v154 = i64.mul %v147, %v153
+    %v155 = i64.add %v154, %v151
+    %v156 = i64.sub %v155, %v152
+    %v157 = ptr.add %v2, 65096
+    i64.store %v157, %v1, offset=8
+    i64.store %v157, %v0
+    %v160 = i64.load %v157
+    %v161 = i64.load %v157, offset=8
+    %v162 = i64.const 3
+    %v163 = i64.mul %v156, %v162
+    %v164 = i64.add %v163, %v160
+    %v165 = i64.sub %v164, %v161
+    %v166 = ptr.add %v2, 65104
+    i64.store %v166, %v1, offset=8
+    i64.store %v166, %v0
+    %v169 = i64.load %v166
+    %v170 = i64.load %v166, offset=8
+    %v171 = i64.const 3
+    %v172 = i64.mul %v165, %v171
+    %v173 = i64.add %v172, %v169
+    %v174 = i64.sub %v173, %v170
+    %v175 = ptr.add %v2, 65112
+    i64.store %v175, %v1, offset=8
+    i64.store %v175, %v0
+    %v178 = i64.load %v175
+    %v179 = i64.load %v175, offset=8
+    %v180 = i64.const 3
+    %v181 = i64.mul %v174, %v180
+    %v182 = i64.add %v181, %v178
+    %v183 = i64.sub %v182, %v179
+    %v184 = ptr.add %v2, 65120
+    i64.store %v184, %v1, offset=8
+    i64.store %v184, %v0
+    %v187 = i64.load %v184
+    %v188 = i64.load %v184, offset=8
+    %v189 = i64.const 3
+    %v190 = i64.mul %v183, %v189
+    %v191 = i64.add %v190, %v187
+    %v192 = i64.sub %v191, %v188
+    %v193 = ptr.add %v2, 65128
+    i64.store %v193, %v1, offset=8
+    i64.store %v193, %v0
+    %v196 = i64.load %v193
+    %v197 = i64.load %v193, offset=8
+    %v198 = i64.const 3
+    %v199 = i64.mul %v192, %v198
+    %v200 = i64.add %v199, %v196
+    %v201 = i64.sub %v200, %v197
+    %v202 = ptr.add %v2, 65136
+    i64.store %v202, %v1, offset=8
+    i64.store %v202, %v0
+    %v205 = i64.load %v202
+    %v206 = i64.load %v202, offset=8
+    %v207 = i64.const 3
+    %v208 = i64.mul %v201, %v207
+    %v209 = i64.add %v208, %v205
+    %v210 = i64.sub %v209, %v206
+    %v211 = ptr.add %v2, 65144
+    i64.store %v211, %v1, offset=8
+    i64.store %v211, %v0
+    %v214 = i64.load %v211
+    %v215 = i64.load %v211, offset=8
+    %v216 = i64.const 3
+    %v217 = i64.mul %v210, %v216
+    %v218 = i64.add %v217, %v214
+    %v219 = i64.sub %v218, %v215
+    %v220 = ptr.add %v2, 65152
+    i64.store %v220, %v1, offset=8
+    i64.store %v220, %v0
+    %v223 = i64.load %v220
+    %v224 = i64.load %v220, offset=8
+    %v225 = i64.const 3
+    %v226 = i64.mul %v219, %v225
+    %v227 = i64.add %v226, %v223
+    %v228 = i64.sub %v227, %v224
+    %v229 = ptr.add %v2, 65160
+    i64.store %v229, %v1, offset=8
+    i64.store %v229, %v0
+    %v232 = i64.load %v229
+    %v233 = i64.load %v229, offset=8
+    %v234 = i64.const 3
+    %v235 = i64.mul %v228, %v234
+    %v236 = i64.add %v235, %v232
+    %v237 = i64.sub %v236, %v233
+    %v238 = ptr.add %v2, 65168
+    i64.store %v238, %v1, offset=8
+    i64.store %v238, %v0
+    %v241 = i64.load %v238
+    %v242 = i64.load %v238, offset=8
+    %v243 = i64.const 3
+    %v244 = i64.mul %v237, %v243
+    %v245 = i64.add %v244, %v241
+    %v246 = i64.sub %v245, %v242
+    %v247 = ptr.add %v2, 65176
+    i64.store %v247, %v1, offset=8
+    i64.store %v247, %v0
+    %v250 = i64.load %v247
+    %v251 = i64.load %v247, offset=8
+    %v252 = i64.const 3
+    %v253 = i64.mul %v246, %v252
+    %v254 = i64.add %v253, %v250
+    %v255 = i64.sub %v254, %v251
+    %v256 = ptr.add %v2, 65184
+    i64.store %v256, %v1, offset=8
+    i64.store %v256, %v0
+    %v259 = i64.load %v256
+    %v260 = i64.load %v256, offset=8
+    %v261 = i64.const 3
+    %v262 = i64.mul %v255, %v261
+    %v263 = i64.add %v262, %v259
+    %v264 = i64.sub %v263, %v260
+    %v265 = ptr.add %v2, 65192
+    i64.store %v265, %v1, offset=8
+    i64.store %v265, %v0
+    %v268 = i64.load %v265
+    %v269 = i64.load %v265, offset=8
+    %v270 = i64.const 3
+    %v271 = i64.mul %v264, %v270
+    %v272 = i64.add %v271, %v268
+    %v273 = i64.sub %v272, %v269
+    %v274 = ptr.add %v2, 65200
+    i64.store %v274, %v1, offset=8
+    i64.store %v274, %v0
+    %v277 = i64.load %v274
+    %v278 = i64.load %v274, offset=8
+    %v279 = i64.const 3
+    %v280 = i64.mul %v273, %v279
+    %v281 = i64.add %v280, %v277
+    %v282 = i64.sub %v281, %v278
+    %v283 = ptr.add %v2, 65208
+    i64.store %v283, %v1, offset=8
+    i64.store %v283, %v0
+    %v286 = i64.load %v283
+    %v287 = i64.load %v283, offset=8
+    %v288 = i64.const 3
+    %v289 = i64.mul %v282, %v288
+    %v290 = i64.add %v289, %v286
+    %v291 = i64.sub %v290, %v287
+    %v292 = ptr.add %v2, 65216
+    i64.store %v292, %v1, offset=8
+    i64.store %v292, %v0
+    %v295 = i64.load %v292
+    %v296 = i64.load %v292, offset=8
+    %v297 = i64.const 3
+    %v298 = i64.mul %v291, %v297
+    %v299 = i64.add %v298, %v295
+    %v300 = i64.sub %v299, %v296
+    %v301 = ptr.add %v2, 65224
+    i64.store %v301, %v1, offset=8
+    i64.store %v301, %v0
+    %v304 = i64.load %v301
+    %v305 = i64.load %v301, offset=8
+    %v306 = i64.const 3
+    %v307 = i64.mul %v300, %v306
+    %v308 = i64.add %v307, %v304
+    %v309 = i64.sub %v308, %v305
+    %v310 = ptr.add %v2, 65232
+    i64.store %v310, %v1, offset=8
+    i64.store %v310, %v0
+    %v313 = i64.load %v310
+    %v314 = i64.load %v310, offset=8
+    %v315 = i64.const 3
+    %v316 = i64.mul %v309, %v315
+    %v317 = i64.add %v316, %v313
+    %v318 = i64.sub %v317, %v314
+    %v319 = ptr.add %v2, 65240
+    i64.store %v319, %v1, offset=8
+    i64.store %v319, %v0
+    %v322 = i64.load %v319
+    %v323 = i64.load %v319, offset=8
+    %v324 = i64.const 3
+    %v325 = i64.mul %v318, %v324
+    %v326 = i64.add %v325, %v322
+    %v327 = i64.sub %v326, %v323
+    %v328 = ptr.add %v2, 65248
+    i64.store %v328, %v1, offset=8
+    i64.store %v328, %v0
+    %v331 = i64.load %v328
+    %v332 = i64.load %v328, offset=8
+    %v333 = i64.const 3
+    %v334 = i64.mul %v327, %v333
+    %v335 = i64.add %v334, %v331
+    %v336 = i64.sub %v335, %v332
+    %v337 = ptr.add %v2, 65256
+    i64.store %v337, %v1, offset=8
+    i64.store %v337, %v0
+    %v340 = i64.load %v337
+    %v341 = i64.load %v337, offset=8
+    %v342 = i64.const 3
+    %v343 = i64.mul %v336, %v342
+    %v344 = i64.add %v343, %v340
+    %v345 = i64.sub %v344, %v341
+    %v346 = ptr.add %v2, 65264
+    i64.store %v346, %v1, offset=8
+    i64.store %v346, %v0
+    %v349 = i64.load %v346
+    %v350 = i64.load %v346, offset=8
+    %v351 = i64.const 3
+    %v352 = i64.mul %v345, %v351
+    %v353 = i64.add %v352, %v349
+    %v354 = i64.sub %v353, %v350
+    %v355 = ptr.add %v2, 65272
+    i64.store %v355, %v1, offset=8
+    i64.store %v355, %v0
+    %v358 = i64.load %v355
+    %v359 = i64.load %v355, offset=8
+    %v360 = i64.const 3
+    %v361 = i64.mul %v354, %v360
+    %v362 = i64.add %v361, %v358
+    %v363 = i64.sub %v362, %v359
+    %v364 = ptr.add %v2, 65280
+    i64.store %v364, %v1, offset=8
+    i64.store %v364, %v0
+    %v367 = i64.load %v364
+    %v368 = i64.load %v364, offset=8
+    %v369 = i64.const 3
+    %v370 = i64.mul %v363, %v369
+    %v371 = i64.add %v370, %v367
+    %v372 = i64.sub %v371, %v368
+    %v373 = ptr.add %v2, 65288
+    i64.store %v373, %v1, offset=8
+    i64.store %v373, %v0
+    %v376 = i64.load %v373
+    %v377 = i64.load %v373, offset=8
+    %v378 = i64.const 3
+    %v379 = i64.mul %v372, %v378
+    %v380 = i64.add %v379, %v376
+    %v381 = i64.sub %v380, %v377
+    %v382 = ptr.add %v2, 65296
+    i64.store %v382, %v1, offset=8
+    i64.store %v382, %v0
+    %v385 = i64.load %v382
+    %v386 = i64.load %v382, offset=8
+    %v387 = i64.const 3
+    %v388 = i64.mul %v381, %v387
+    %v389 = i64.add %v388, %v385
+    %v390 = i64.sub %v389, %v386
+    %v391 = ptr.add %v2, 65304
+    i64.store %v391, %v1, offset=8
+    i64.store %v391, %v0
+    %v394 = i64.load %v391
+    %v395 = i64.load %v391, offset=8
+    %v396 = i64.const 3
+    %v397 = i64.mul %v390, %v396
+    %v398 = i64.add %v397, %v394
+    %v399 = i64.sub %v398, %v395
+    %v400 = ptr.add %v2, 65312
+    i64.store %v400, %v1, offset=8
+    i64.store %v400, %v0
+    %v403 = i64.load %v400
+    %v404 = i64.load %v400, offset=8
+    %v405 = i64.const 3
+    %v406 = i64.mul %v399, %v405
+    %v407 = i64.add %v406, %v403
+    %v408 = i64.sub %v407, %v404
+    %v409 = ptr.add %v2, 65320
+    i64.store %v409, %v1, offset=8
+    i64.store %v409, %v0
+    %v412 = i64.load %v409
+    %v413 = i64.load %v409, offset=8
+    %v414 = i64.const 3
+    %v415 = i64.mul %v408, %v414
+    %v416 = i64.add %v415, %v412
+    %v417 = i64.sub %v416, %v413
+    %v418 = ptr.add %v2, 65328
+    i64.store %v418, %v1, offset=8
+    i64.store %v418, %v0
+    %v421 = i64.load %v418
+    %v422 = i64.load %v418, offset=8
+    %v423 = i64.const 3
+    %v424 = i64.mul %v417, %v423
+    %v425 = i64.add %v424, %v421
+    %v426 = i64.sub %v425, %v422
+    %v427 = ptr.add %v2, 65336
+    i64.store %v427, %v1, offset=8
+    i64.store %v427, %v0
+    %v430 = i64.load %v427
+    %v431 = i64.load %v427, offset=8
+    %v432 = i64.const 3
+    %v433 = i64.mul %v426, %v432
+    %v434 = i64.add %v433, %v430
+    %v435 = i64.sub %v434, %v431
+    %v436 = ptr.add %v2, 65344
+    i64.store %v436, %v1, offset=8
+    i64.store %v436, %v0
+    %v439 = i64.load %v436
+    %v440 = i64.load %v436, offset=8
+    %v441 = i64.const 3
+    %v442 = i64.mul %v435, %v441
+    %v443 = i64.add %v442, %v439
+    %v444 = i64.sub %v443, %v440
+    %v445 = ptr.add %v2, 65352
+    i64.store %v445, %v1, offset=8
+    i64.store %v445, %v0
+    %v448 = i64.load %v445
+    %v449 = i64.load %v445, offset=8
+    %v450 = i64.const 3
+    %v451 = i64.mul %v444, %v450
+    %v452 = i64.add %v451, %v448
+    %v453 = i64.sub %v452, %v449
+    %v454 = ptr.add %v2, 65360
+    i64.store %v454, %v1, offset=8
+    i64.store %v454, %v0
+    %v457 = i64.load %v454
+    %v458 = i64.load %v454, offset=8
+    %v459 = i64.const 3
+    %v460 = i64.mul %v453, %v459
+    %v461 = i64.add %v460, %v457
+    %v462 = i64.sub %v461, %v458
+    %v463 = ptr.add %v2, 65368
+    i64.store %v463, %v1, offset=8
+    i64.store %v463, %v0
+    %v466 = i64.load %v463
+    %v467 = i64.load %v463, offset=8
+    %v468 = i64.const 3
+    %v469 = i64.mul %v462, %v468
+    %v470 = i64.add %v469, %v466
+    %v471 = i64.sub %v470, %v467
+    %v472 = ptr.add %v2, 65376
+    i64.store %v472, %v1, offset=8
+    i64.store %v472, %v0
+    %v475 = i64.load %v472
+    %v476 = i64.load %v472, offset=8
+    %v477 = i64.const 3
+    %v478 = i64.mul %v471, %v477
+    %v479 = i64.add %v478, %v475
+    %v480 = i64.sub %v479, %v476
+    %v481 = ptr.add %v2, 65384
+    i64.store %v481, %v1, offset=8
+    i64.store %v481, %v0
+    %v484 = i64.load %v481
+    %v485 = i64.load %v481, offset=8
+    %v486 = i64.const 3
+    %v487 = i64.mul %v480, %v486
+    %v488 = i64.add %v487, %v484
+    %v489 = i64.sub %v488, %v485
+    %v490 = ptr.add %v2, 65392
+    i64.store %v490, %v1, offset=8
+    i64.store %v490, %v0
+    %v493 = i64.load %v490
+    %v494 = i64.load %v490, offset=8
+    %v495 = i64.const 3
+    %v496 = i64.mul %v489, %v495
+    %v497 = i64.add %v496, %v493
+    %v498 = i64.sub %v497, %v494
+    %v499 = ptr.add %v2, 65400
+    i64.store %v499, %v1, offset=8
+    i64.store %v499, %v0
+    %v502 = i64.load %v499
+    %v503 = i64.load %v499, offset=8
+    %v504 = i64.const 3
+    %v505 = i64.mul %v498, %v504
+    %v506 = i64.add %v505, %v502
+    %v507 = i64.sub %v506, %v503
+    %v508 = ptr.add %v2, 65408
+    i64.store %v508, %v1, offset=8
+    i64.store %v508, %v0
+    %v511 = i64.load %v508
+    %v512 = i64.load %v508, offset=8
+    %v513 = i64.const 3
+    %v514 = i64.mul %v507, %v513
+    %v515 = i64.add %v514, %v511
+    %v516 = i64.sub %v515, %v512
+    %v517 = ptr.add %v2, 65416
+    i64.store %v517, %v1, offset=8
+    i64.store %v517, %v0
+    %v520 = i64.load %v517
+    %v521 = i64.load %v517, offset=8
+    %v522 = i64.const 3
+    %v523 = i64.mul %v516, %v522
+    %v524 = i64.add %v523, %v520
+    %v525 = i64.sub %v524, %v521
+    %v526 = ptr.add %v2, 65424
+    i64.store %v526, %v1, offset=8
+    i64.store %v526, %v0
+    %v529 = i64.load %v526
+    %v530 = i64.load %v526, offset=8
+    %v531 = i64.const 3
+    %v532 = i64.mul %v525, %v531
+    %v533 = i64.add %v532, %v529
+    %v534 = i64.sub %v533, %v530
+    %v535 = ptr.add %v2, 65432
+    i64.store %v535, %v1, offset=8
+    i64.store %v535, %v0
+    %v538 = i64.load %v535
+    %v539 = i64.load %v535, offset=8
+    %v540 = i64.const 3
+    %v541 = i64.mul %v534, %v540
+    %v542 = i64.add %v541, %v538
+    %v543 = i64.sub %v542, %v539
+    %v544 = ptr.add %v2, 65440
+    i64.store %v544, %v1, offset=8
+    i64.store %v544, %v0
+    %v547 = i64.load %v544
+    %v548 = i64.load %v544, offset=8
+    %v549 = i64.const 3
+    %v550 = i64.mul %v543, %v549
+    %v551 = i64.add %v550, %v547
+    %v552 = i64.sub %v551, %v548
+    %v553 = ptr.add %v2, 65448
+    i64.store %v553, %v1, offset=8
+    i64.store %v553, %v0
+    %v556 = i64.load %v553
+    %v557 = i64.load %v553, offset=8
+    %v558 = i64.const 3
+    %v559 = i64.mul %v552, %v558
+    %v560 = i64.add %v559, %v556
+    %v561 = i64.sub %v560, %v557
+    %v562 = ptr.add %v2, 65456
+    i64.store %v562, %v1, offset=8
+    i64.store %v562, %v0
+    %v565 = i64.load %v562
+    %v566 = i64.load %v562, offset=8
+    %v567 = i64.const 3
+    %v568 = i64.mul %v561, %v567
+    %v569 = i64.add %v568, %v565
+    %v570 = i64.sub %v569, %v566
+    %v571 = ptr.add %v2, 65464
+    i64.store %v571, %v1, offset=8
+    i64.store %v571, %v0
+    %v574 = i64.load %v571
+    %v575 = i64.load %v571, offset=8
+    %v576 = i64.const 3
+    %v577 = i64.mul %v570, %v576
+    %v578 = i64.add %v577, %v574
+    %v579 = i64.sub %v578, %v575
+    %v580 = ptr.add %v2, 65472
+    i64.store %v580, %v1, offset=8
+    i64.store %v580, %v0
+    %v583 = i64.load %v580
+    %v584 = i64.load %v580, offset=8
+    %v585 = i64.const 3
+    %v586 = i64.mul %v579, %v585
+    %v587 = i64.add %v586, %v583
+    %v588 = i64.sub %v587, %v584
+    %v589 = ptr.add %v2, 65480
+    i64.store %v589, %v1, offset=8
+    i64.store %v589, %v0
+    %v592 = i64.load %v589
+    %v593 = i64.load %v589, offset=8
+    %v594 = i64.const 3
+    %v595 = i64.mul %v588, %v594
+    %v596 = i64.add %v595, %v592
+    %v597 = i64.sub %v596, %v593
+    %v598 = ptr.add %v2, 65488
+    i64.store %v598, %v1, offset=8
+    i64.store %v598, %v0
+    %v601 = i64.load %v598
+    %v602 = i64.load %v598, offset=8
+    %v603 = i64.const 3
+    %v604 = i64.mul %v597, %v603
+    %v605 = i64.add %v604, %v601
+    %v606 = i64.sub %v605, %v602
+    %v607 = ptr.add %v2, 65496
+    i64.store %v607, %v1, offset=8
+    i64.store %v607, %v0
+    %v610 = i64.load %v607
+    %v611 = i64.load %v607, offset=8
+    %v612 = i64.const 3
+    %v613 = i64.mul %v606, %v612
+    %v614 = i64.add %v613, %v610
+    %v615 = i64.sub %v614, %v611
+    %v616 = ptr.add %v2, 65504
+    i64.store %v616, %v1, offset=8
+    i64.store %v616, %v0
+    %v619 = i64.load %v616
+    %v620 = i64.load %v616, offset=8
+    %v621 = i64.const 3
+    %v622 = i64.mul %v615, %v621
+    %v623 = i64.add %v622, %v619
+    %v624 = i64.sub %v623, %v620
+    %v625 = ptr.add %v2, 65512
+    i64.store %v625, %v1, offset=8
+    i64.store %v625, %v0
+    %v628 = i64.load %v625
+    %v629 = i64.load %v625, offset=8
+    %v630 = i64.const 3
+    %v631 = i64.mul %v624, %v630
+    %v632 = i64.add %v631, %v628
+    %v633 = i64.sub %v632, %v629
+    %v634 = ptr.add %v2, 65520
+    i64.store %v634, %v1, offset=8
+    i64.store %v634, %v0
+    %v637 = i64.load %v634
+    %v638 = i64.load %v634, offset=8
+    %v639 = i64.const 3
+    %v640 = i64.mul %v633, %v639
+    %v641 = i64.add %v640, %v637
+    %v642 = i64.sub %v641, %v638
+    %v643 = ptr.add %v2, 65528
+    i64.store %v643, %v1, offset=8
+    i64.store %v643, %v0
+    %v646 = i64.load %v643
+    %v647 = i64.load %v643, offset=8
+    %v648 = i64.const 3
+    %v649 = i64.mul %v642, %v648
+    %v650 = i64.add %v649, %v646
+    %v651 = i64.sub %v650, %v647
+    %v652 = ptr.add %v2, 65536
+    i64.store %v652, %v1, offset=8
+    i64.store %v652, %v0
+    %v655 = i64.load %v652
+    %v656 = i64.load %v652, offset=8
+    %v657 = i64.const 3
+    %v658 = i64.mul %v651, %v657
+    %v659 = i64.add %v658, %v655
+    %v660 = i64.sub %v659, %v656
+    %v661 = ptr.add %v2, 65544
+    i64.store %v661, %v1, offset=8
+    i64.store %v661, %v0
+    %v664 = i64.load %v661
+    %v665 = i64.load %v661, offset=8
+    %v666 = i64.const 3
+    %v667 = i64.mul %v660, %v666
+    %v668 = i64.add %v667, %v664
+    %v669 = i64.sub %v668, %v665
+    %v670 = ptr.add %v2, 65552
+    i64.store %v670, %v1, offset=8
+    i64.store %v670, %v0
+    %v673 = i64.load %v670
+    %v674 = i64.load %v670, offset=8
+    %v675 = i64.const 3
+    %v676 = i64.mul %v669, %v675
+    %v677 = i64.add %v676, %v673
+    %v678 = i64.sub %v677, %v674
+    %v679 = ptr.add %v2, 65560
+    i64.store %v679, %v1, offset=8
+    i64.store %v679, %v0
+    %v682 = i64.load %v679
+    %v683 = i64.load %v679, offset=8
+    %v684 = i64.const 3
+    %v685 = i64.mul %v678, %v684
+    %v686 = i64.add %v685, %v682
+    %v687 = i64.sub %v686, %v683
+    %v688 = ptr.add %v2, 65568
+    i64.store %v688, %v1, offset=8
+    i64.store %v688, %v0
+    %v691 = i64.load %v688
+    %v692 = i64.load %v688, offset=8
+    %v693 = i64.const 3
+    %v694 = i64.mul %v687, %v693
+    %v695 = i64.add %v694, %v691
+    %v696 = i64.sub %v695, %v692
+    %v697 = ptr.add %v2, 65576
+    i64.store %v697, %v1, offset=8
+    i64.store %v697, %v0
+    %v700 = i64.load %v697
+    %v701 = i64.load %v697, offset=8
+    %v702 = i64.const 3
+    %v703 = i64.mul %v696, %v702
+    %v704 = i64.add %v703, %v700
+    %v705 = i64.sub %v704, %v701
+    %v706 = ptr.add %v2, 65584
+    i64.store %v706, %v1, offset=8
+    i64.store %v706, %v0
+    %v709 = i64.load %v706
+    %v710 = i64.load %v706, offset=8
+    %v711 = i64.const 3
+    %v712 = i64.mul %v705, %v711
+    %v713 = i64.add %v712, %v709
+    %v714 = i64.sub %v713, %v710
+    %v715 = ptr.add %v2, 65592
+    i64.store %v715, %v1, offset=8
+    i64.store %v715, %v0
+    %v718 = i64.load %v715
+    %v719 = i64.load %v715, offset=8
+    %v720 = i64.const 3
+    %v721 = i64.mul %v714, %v720
+    %v722 = i64.add %v721, %v718
+    %v723 = i64.sub %v722, %v719
+    %v724 = ptr.add %v2, 65600
+    i64.store %v724, %v1, offset=8
+    i64.store %v724, %v0
+    %v727 = i64.load %v724
+    %v728 = i64.load %v724, offset=8
+    %v729 = i64.const 3
+    %v730 = i64.mul %v723, %v729
+    %v731 = i64.add %v730, %v727
+    %v732 = i64.sub %v731, %v728
+    %v733 = ptr.add %v2, 65608
+    i64.store %v733, %v1, offset=8
+    i64.store %v733, %v0
+    %v736 = i64.load %v733
+    %v737 = i64.load %v733, offset=8
+    %v738 = i64.const 3
+    %v739 = i64.mul %v732, %v738
+    %v740 = i64.add %v739, %v736
+    %v741 = i64.sub %v740, %v737
+    %v742 = ptr.add %v2, 65616
+    i64.store %v742, %v1, offset=8
+    i64.store %v742, %v0
+    %v745 = i64.load %v742
+    %v746 = i64.load %v742, offset=8
+    %v747 = i64.const 3
+    %v748 = i64.mul %v741, %v747
+    %v749 = i64.add %v748, %v745
+    %v750 = i64.sub %v749, %v746
+    %v751 = ptr.add %v2, 65624
+    i64.store %v751, %v1, offset=8
+    i64.store %v751, %v0
+    %v754 = i64.load %v751
+    %v755 = i64.load %v751, offset=8
+    %v756 = i64.const 3
+    %v757 = i64.mul %v750, %v756
+    %v758 = i64.add %v757, %v754
+    %v759 = i64.sub %v758, %v755
+    %v760 = ptr.add %v2, 65632
+    i64.store %v760, %v1, offset=8
+    i64.store %v760, %v0
+    %v763 = i64.load %v760
+    %v764 = i64.load %v760, offset=8
+    %v765 = i64.const 3
+    %v766 = i64.mul %v759, %v765
+    %v767 = i64.add %v766, %v763
+    %v768 = i64.sub %v767, %v764
+    %v769 = ptr.add %v2, 65640
+    i64.store %v769, %v1, offset=8
+    i64.store %v769, %v0
+    %v772 = i64.load %v769
+    %v773 = i64.load %v769, offset=8
+    %v774 = i64.const 3
+    %v775 = i64.mul %v768, %v774
+    %v776 = i64.add %v775, %v772
+    %v777 = i64.sub %v776, %v773
+    %v778 = ptr.add %v2, 65648
+    i64.store %v778, %v1, offset=8
+    i64.store %v778, %v0
+    %v781 = i64.load %v778
+    %v782 = i64.load %v778, offset=8
+    %v783 = i64.const 3
+    %v784 = i64.mul %v777, %v783
+    %v785 = i64.add %v784, %v781
+    %v786 = i64.sub %v785, %v782
+    %v787 = ptr.add %v2, 65656
+    i64.store %v787, %v1, offset=8
+    i64.store %v787, %v0
+    %v790 = i64.load %v787
+    %v791 = i64.load %v787, offset=8
+    %v792 = i64.const 3
+    %v793 = i64.mul %v786, %v792
+    %v794 = i64.add %v793, %v790
+    %v795 = i64.sub %v794, %v791
+    %v796 = ptr.add %v2, 65664
+    i64.store %v796, %v1, offset=8
+    i64.store %v796, %v0
+    %v799 = i64.load %v796
+    %v800 = i64.load %v796, offset=8
+    %v801 = i64.const 3
+    %v802 = i64.mul %v795, %v801
+    %v803 = i64.add %v802, %v799
+    %v804 = i64.sub %v803, %v800
+    %v805 = ptr.add %v2, 65672
+    i64.store %v805, %v1, offset=8
+    i64.store %v805, %v0
+    %v808 = i64.load %v805
+    %v809 = i64.load %v805, offset=8
+    %v810 = i64.const 3
+    %v811 = i64.mul %v804, %v810
+    %v812 = i64.add %v811, %v808
+    %v813 = i64.sub %v812, %v809
+    %v814 = ptr.add %v2, 65680
+    i64.store %v814, %v1, offset=8
+    i64.store %v814, %v0
+    %v817 = i64.load %v814
+    %v818 = i64.load %v814, offset=8
+    %v819 = i64.const 3
+    %v820 = i64.mul %v813, %v819
+    %v821 = i64.add %v820, %v817
+    %v822 = i64.sub %v821, %v818
+    %v823 = ptr.add %v2, 65688
+    i64.store %v823, %v1, offset=8
+    i64.store %v823, %v0
+    %v826 = i64.load %v823
+    %v827 = i64.load %v823, offset=8
+    %v828 = i64.const 3
+    %v829 = i64.mul %v822, %v828
+    %v830 = i64.add %v829, %v826
+    %v831 = i64.sub %v830, %v827
+    %v832 = ptr.add %v2, 65696
+    i64.store %v832, %v1, offset=8
+    i64.store %v832, %v0
+    %v835 = i64.load %v832
+    %v836 = i64.load %v832, offset=8
+    %v837 = i64.const 3
+    %v838 = i64.mul %v831, %v837
+    %v839 = i64.add %v838, %v835
+    %v840 = i64.sub %v839, %v836
+    %v841 = ptr.add %v2, 65704
+    i64.store %v841, %v1, offset=8
+    i64.store %v841, %v0
+    %v844 = i64.load %v841
+    %v845 = i64.load %v841, offset=8
+    %v846 = i64.const 3
+    %v847 = i64.mul %v840, %v846
+    %v848 = i64.add %v847, %v844
+    %v849 = i64.sub %v848, %v845
+    %v850 = ptr.add %v2, 65712
+    i64.store %v850, %v1, offset=8
+    i64.store %v850, %v0
+    %v853 = i64.load %v850
+    %v854 = i64.load %v850, offset=8
+    %v855 = i64.const 3
+    %v856 = i64.mul %v849, %v855
+    %v857 = i64.add %v856, %v853
+    %v858 = i64.sub %v857, %v854
+    %v859 = ptr.add %v2, 65720
+    i64.store %v859, %v1, offset=8
+    i64.store %v859, %v0
+    %v862 = i64.load %v859
+    %v863 = i64.load %v859, offset=8
+    %v864 = i64.const 3
+    %v865 = i64.mul %v858, %v864
+    %v866 = i64.add %v865, %v862
+    %v867 = i64.sub %v866, %v863
+    %v868 = ptr.add %v2, 65728
+    i64.store %v868, %v1, offset=8
+    i64.store %v868, %v0
+    %v871 = i64.load %v868
+    %v872 = i64.load %v868, offset=8
+    %v873 = i64.const 3
+    %v874 = i64.mul %v867, %v873
+    %v875 = i64.add %v874, %v871
+    %v876 = i64.sub %v875, %v872
+    %v877 = ptr.add %v2, 65736
+    i64.store %v877, %v1, offset=8
+    i64.store %v877, %v0
+    %v880 = i64.load %v877
+    %v881 = i64.load %v877, offset=8
+    %v882 = i64.const 3
+    %v883 = i64.mul %v876, %v882
+    %v884 = i64.add %v883, %v880
+    %v885 = i64.sub %v884, %v881
+    %v886 = ptr.add %v2, 65744
+    i64.store %v886, %v1, offset=8
+    i64.store %v886, %v0
+    %v889 = i64.load %v886
+    %v890 = i64.load %v886, offset=8
+    %v891 = i64.const 3
+    %v892 = i64.mul %v885, %v891
+    %v893 = i64.add %v892, %v889
+    %v894 = i64.sub %v893, %v890
+    %v895 = ptr.add %v2, 65752
+    i64.store %v895, %v1, offset=8
+    i64.store %v895, %v0
+    %v898 = i64.load %v895
+    %v899 = i64.load %v895, offset=8
+    %v900 = i64.const 3
+    %v901 = i64.mul %v894, %v900
+    %v902 = i64.add %v901, %v898
+    %v903 = i64.sub %v902, %v899
+    %v904 = ptr.add %v2, 65760
+    i64.store %v904, %v1, offset=8
+    i64.store %v904, %v0
+    %v907 = i64.load %v904
+    %v908 = i64.load %v904, offset=8
+    %v909 = i64.const 3
+    %v910 = i64.mul %v903, %v909
+    %v911 = i64.add %v910, %v907
+    %v912 = i64.sub %v911, %v908
+    %v913 = ptr.add %v2, 65768
+    i64.store %v913, %v1, offset=8
+    i64.store %v913, %v0
+    %v916 = i64.load %v913
+    %v917 = i64.load %v913, offset=8
+    %v918 = i64.const 3
+    %v919 = i64.mul %v912, %v918
+    %v920 = i64.add %v919, %v916
+    %v921 = i64.sub %v920, %v917
+    %v922 = ptr.add %v2, 65776
+    i64.store %v922, %v1, offset=8
+    i64.store %v922, %v0
+    %v925 = i64.load %v922
+    %v926 = i64.load %v922, offset=8
+    %v927 = i64.const 3
+    %v928 = i64.mul %v921, %v927
+    %v929 = i64.add %v928, %v925
+    %v930 = i64.sub %v929, %v926
+    %v931 = ptr.add %v2, 65784
+    i64.store %v931, %v1, offset=8
+    i64.store %v931, %v0
+    %v934 = i64.load %v931
+    %v935 = i64.load %v931, offset=8
+    %v936 = i64.const 3
+    %v937 = i64.mul %v930, %v936
+    %v938 = i64.add %v937, %v934
+    %v939 = i64.sub %v938, %v935
+    %v940 = ptr.add %v2, 65792
+    i64.store %v940, %v1, offset=8
+    i64.store %v940, %v0
+    %v943 = i64.load %v940
+    %v944 = i64.load %v940, offset=8
+    %v945 = i64.const 3
+    %v946 = i64.mul %v939, %v945
+    %v947 = i64.add %v946, %v943
+    %v948 = i64.sub %v947, %v944
+    %v949 = ptr.add %v2, 65800
+    i64.store %v949, %v1, offset=8
+    i64.store %v949, %v0
+    %v952 = i64.load %v949
+    %v953 = i64.load %v949, offset=8
+    %v954 = i64.const 3
+    %v955 = i64.mul %v948, %v954
+    %v956 = i64.add %v955, %v952
+    %v957 = i64.sub %v956, %v953
+    %v958 = ptr.add %v2, 65808
+    i64.store %v958, %v1, offset=8
+    i64.store %v958, %v0
+    %v961 = i64.load %v958
+    %v962 = i64.load %v958, offset=8
+    %v963 = i64.const 3
+    %v964 = i64.mul %v957, %v963
+    %v965 = i64.add %v964, %v961
+    %v966 = i64.sub %v965, %v962
+    %v967 = ptr.add %v2, 65816
+    i64.store %v967, %v1, offset=8
+    i64.store %v967, %v0
+    %v970 = i64.load %v967
+    %v971 = i64.load %v967, offset=8
+    %v972 = i64.const 3
+    %v973 = i64.mul %v966, %v972
+    %v974 = i64.add %v973, %v970
+    %v975 = i64.sub %v974, %v971
+    %v976 = ptr.add %v2, 65824
+    i64.store %v976, %v1, offset=8
+    i64.store %v976, %v0
+    %v979 = i64.load %v976
+    %v980 = i64.load %v976, offset=8
+    %v981 = i64.const 3
+    %v982 = i64.mul %v975, %v981
+    %v983 = i64.add %v982, %v979
+    %v984 = i64.sub %v983, %v980
+    %v985 = ptr.add %v2, 65832
+    i64.store %v985, %v1, offset=8
+    i64.store %v985, %v0
+    %v988 = i64.load %v985
+    %v989 = i64.load %v985, offset=8
+    %v990 = i64.const 3
+    %v991 = i64.mul %v984, %v990
+    %v992 = i64.add %v991, %v988
+    %v993 = i64.sub %v992, %v989
+    %v994 = ptr.add %v2, 65840
+    i64.store %v994, %v1, offset=8
+    i64.store %v994, %v0
+    %v997 = i64.load %v994
+    %v998 = i64.load %v994, offset=8
+    %v999 = i64.const 3
+    %v1000 = i64.mul %v993, %v999
+    %v1001 = i64.add %v1000, %v997
+    %v1002 = i64.sub %v1001, %v998
+    %v1003 = ptr.add %v2, 65848
+    i64.store %v1003, %v1, offset=8
+    i64.store %v1003, %v0
+    %v1006 = i64.load %v1003
+    %v1007 = i64.load %v1003, offset=8
+    %v1008 = i64.const 3
+    %v1009 = i64.mul %v1002, %v1008
+    %v1010 = i64.add %v1009, %v1006
+    %v1011 = i64.sub %v1010, %v1007
+    %v1012 = ptr.add %v2, 65856
+    i64.store %v1012, %v1, offset=8
+    i64.store %v1012, %v0
+    %v1015 = i64.load %v1012
+    %v1016 = i64.load %v1012, offset=8
+    %v1017 = i64.const 3
+    %v1018 = i64.mul %v1011, %v1017
+    %v1019 = i64.add %v1018, %v1015
+    %v1020 = i64.sub %v1019, %v1016
+    %v1021 = ptr.add %v2, 65864
+    i64.store %v1021, %v1, offset=8
+    i64.store %v1021, %v0
+    %v1024 = i64.load %v1021
+    %v1025 = i64.load %v1021, offset=8
+    %v1026 = i64.const 3
+    %v1027 = i64.mul %v1020, %v1026
+    %v1028 = i64.add %v1027, %v1024
+    %v1029 = i64.sub %v1028, %v1025
+    %v1030 = ptr.add %v2, 65872
+    i64.store %v1030, %v1, offset=8
+    i64.store %v1030, %v0
+    %v1033 = i64.load %v1030
+    %v1034 = i64.load %v1030, offset=8
+    %v1035 = i64.const 3
+    %v1036 = i64.mul %v1029, %v1035
+    %v1037 = i64.add %v1036, %v1033
+    %v1038 = i64.sub %v1037, %v1034
+    %v1039 = ptr.add %v2, 65880
+    i64.store %v1039, %v1, offset=8
+    i64.store %v1039, %v0
+    %v1042 = i64.load %v1039
+    %v1043 = i64.load %v1039, offset=8
+    %v1044 = i64.const 3
+    %v1045 = i64.mul %v1038, %v1044
+    %v1046 = i64.add %v1045, %v1042
+    %v1047 = i64.sub %v1046, %v1043
+    %v1048 = ptr.add %v2, 65888
+    i64.store %v1048, %v1, offset=8
+    i64.store %v1048, %v0
+    %v1051 = i64.load %v1048
+    %v1052 = i64.load %v1048, offset=8
+    %v1053 = i64.const 3
+    %v1054 = i64.mul %v1047, %v1053
+    %v1055 = i64.add %v1054, %v1051
+    %v1056 = i64.sub %v1055, %v1052
+    %v1057 = ptr.add %v2, 65896
+    i64.store %v1057, %v1, offset=8
+    i64.store %v1057, %v0
+    %v1060 = i64.load %v1057
+    %v1061 = i64.load %v1057, offset=8
+    %v1062 = i64.const 3
+    %v1063 = i64.mul %v1056, %v1062
+    %v1064 = i64.add %v1063, %v1060
+    %v1065 = i64.sub %v1064, %v1061
+    %v1066 = ptr.add %v2, 65904
+    i64.store %v1066, %v1, offset=8
+    i64.store %v1066, %v0
+    %v1069 = i64.load %v1066
+    %v1070 = i64.load %v1066, offset=8
+    %v1071 = i64.const 3
+    %v1072 = i64.mul %v1065, %v1071
+    %v1073 = i64.add %v1072, %v1069
+    %v1074 = i64.sub %v1073, %v1070
+    %v1075 = ptr.add %v2, 65912
+    i64.store %v1075, %v1, offset=8
+    i64.store %v1075, %v0
+    %v1078 = i64.load %v1075
+    %v1079 = i64.load %v1075, offset=8
+    %v1080 = i64.const 3
+    %v1081 = i64.mul %v1074, %v1080
+    %v1082 = i64.add %v1081, %v1078
+    %v1083 = i64.sub %v1082, %v1079
+    %v1084 = ptr.add %v2, 65920
+    i64.store %v1084, %v1, offset=8
+    i64.store %v1084, %v0
+    %v1087 = i64.load %v1084
+    %v1088 = i64.load %v1084, offset=8
+    %v1089 = i64.const 3
+    %v1090 = i64.mul %v1083, %v1089
+    %v1091 = i64.add %v1090, %v1087
+    %v1092 = i64.sub %v1091, %v1088
+    %v1093 = ptr.add %v2, 65928
+    i64.store %v1093, %v1, offset=8
+    i64.store %v1093, %v0
+    %v1096 = i64.load %v1093
+    %v1097 = i64.load %v1093, offset=8
+    %v1098 = i64.const 3
+    %v1099 = i64.mul %v1092, %v1098
+    %v1100 = i64.add %v1099, %v1096
+    %v1101 = i64.sub %v1100, %v1097
+    %v1102 = ptr.add %v2, 65936
+    i64.store %v1102, %v1, offset=8
+    i64.store %v1102, %v0
+    %v1105 = i64.load %v1102
+    %v1106 = i64.load %v1102, offset=8
+    %v1107 = i64.const 3
+    %v1108 = i64.mul %v1101, %v1107
+    %v1109 = i64.add %v1108, %v1105
+    %v1110 = i64.sub %v1109, %v1106
+    %v1111 = ptr.add %v2, 65944
+    i64.store %v1111, %v1, offset=8
+    i64.store %v1111, %v0
+    %v1114 = i64.load %v1111
+    %v1115 = i64.load %v1111, offset=8
+    %v1116 = i64.const 3
+    %v1117 = i64.mul %v1110, %v1116
+    %v1118 = i64.add %v1117, %v1114
+    %v1119 = i64.sub %v1118, %v1115
+    %v1120 = ptr.add %v2, 65952
+    i64.store %v1120, %v1, offset=8
+    i64.store %v1120, %v0
+    %v1123 = i64.load %v1120
+    %v1124 = i64.load %v1120, offset=8
+    %v1125 = i64.const 3
+    %v1126 = i64.mul %v1119, %v1125
+    %v1127 = i64.add %v1126, %v1123
+    %v1128 = i64.sub %v1127, %v1124
+    %v1129 = ptr.add %v2, 65960
+    i64.store %v1129, %v1, offset=8
+    i64.store %v1129, %v0
+    %v1132 = i64.load %v1129
+    %v1133 = i64.load %v1129, offset=8
+    %v1134 = i64.const 3
+    %v1135 = i64.mul %v1128, %v1134
+    %v1136 = i64.add %v1135, %v1132
+    %v1137 = i64.sub %v1136, %v1133
+    %v1138 = ptr.add %v2, 65968
+    i64.store %v1138, %v1, offset=8
+    i64.store %v1138, %v0
+    %v1141 = i64.load %v1138
+    %v1142 = i64.load %v1138, offset=8
+    %v1143 = i64.const 3
+    %v1144 = i64.mul %v1137, %v1143
+    %v1145 = i64.add %v1144, %v1141
+    %v1146 = i64.sub %v1145, %v1142
+    %v1147 = ptr.add %v2, 65976
+    i64.store %v1147, %v1, offset=8
+    i64.store %v1147, %v0
+    %v1150 = i64.load %v1147
+    %v1151 = i64.load %v1147, offset=8
+    %v1152 = i64.const 3
+    %v1153 = i64.mul %v1146, %v1152
+    %v1154 = i64.add %v1153, %v1150
+    %v1155 = i64.sub %v1154, %v1151
+    %v1156 = ptr.add %v2, 65984
+    i64.store %v1156, %v1, offset=8
+    i64.store %v1156, %v0
+    %v1159 = i64.load %v1156
+    %v1160 = i64.load %v1156, offset=8
+    %v1161 = i64.const 3
+    %v1162 = i64.mul %v1155, %v1161
+    %v1163 = i64.add %v1162, %v1159
+    %v1164 = i64.sub %v1163, %v1160
+    %v1165 = ptr.add %v2, 65992
+    i64.store %v1165, %v1, offset=8
+    i64.store %v1165, %v0
+    %v1168 = i64.load %v1165
+    %v1169 = i64.load %v1165, offset=8
+    %v1170 = i64.const 3
+    %v1171 = i64.mul %v1164, %v1170
+    %v1172 = i64.add %v1171, %v1168
+    %v1173 = i64.sub %v1172, %v1169
+    %v1174 = ptr.add %v2, 66000
+    i64.store %v1174, %v1, offset=8
+    i64.store %v1174, %v0
+    %v1177 = i64.load %v1174
+    %v1178 = i64.load %v1174, offset=8
+    %v1179 = i64.const 3
+    %v1180 = i64.mul %v1173, %v1179
+    %v1181 = i64.add %v1180, %v1177
+    %v1182 = i64.sub %v1181, %v1178
+    %v1183 = ptr.add %v2, 66008
+    i64.store %v1183, %v1, offset=8
+    i64.store %v1183, %v0
+    %v1186 = i64.load %v1183
+    %v1187 = i64.load %v1183, offset=8
+    %v1188 = i64.const 3
+    %v1189 = i64.mul %v1182, %v1188
+    %v1190 = i64.add %v1189, %v1186
+    %v1191 = i64.sub %v1190, %v1187
+    %v1192 = ptr.add %v2, 66016
+    i64.store %v1192, %v1, offset=8
+    i64.store %v1192, %v0
+    %v1195 = i64.load %v1192
+    %v1196 = i64.load %v1192, offset=8
+    %v1197 = i64.const 3
+    %v1198 = i64.mul %v1191, %v1197
+    %v1199 = i64.add %v1198, %v1195
+    %v1200 = i64.sub %v1199, %v1196
+    %v1201 = ptr.add %v2, 66024
+    i64.store %v1201, %v1, offset=8
+    i64.store %v1201, %v0
+    %v1204 = i64.load %v1201
+    %v1205 = i64.load %v1201, offset=8
+    %v1206 = i64.const 3
+    %v1207 = i64.mul %v1200, %v1206
+    %v1208 = i64.add %v1207, %v1204
+    %v1209 = i64.sub %v1208, %v1205
+    %v1210 = ptr.add %v2, 66032
+    i64.store %v1210, %v1, offset=8
+    i64.store %v1210, %v0
+    %v1213 = i64.load %v1210
+    %v1214 = i64.load %v1210, offset=8
+    %v1215 = i64.const 3
+    %v1216 = i64.mul %v1209, %v1215
+    %v1217 = i64.add %v1216, %v1213
+    %v1218 = i64.sub %v1217, %v1214
+    %v1219 = ptr.add %v2, 66040
+    i64.store %v1219, %v1, offset=8
+    i64.store %v1219, %v0
+    %v1222 = i64.load %v1219
+    %v1223 = i64.load %v1219, offset=8
+    %v1224 = i64.const 3
+    %v1225 = i64.mul %v1218, %v1224
+    %v1226 = i64.add %v1225, %v1222
+    %v1227 = i64.sub %v1226, %v1223
+    %v1228 = ptr.add %v2, 66048
+    i64.store %v1228, %v1, offset=8
+    i64.store %v1228, %v0
+    %v1231 = i64.load %v1228
+    %v1232 = i64.load %v1228, offset=8
+    %v1233 = i64.const 3
+    %v1234 = i64.mul %v1227, %v1233
+    %v1235 = i64.add %v1234, %v1231
+    %v1236 = i64.sub %v1235, %v1232
+    %v1237 = ptr.add %v2, 66056
+    i64.store %v1237, %v1, offset=8
+    i64.store %v1237, %v0
+    %v1240 = i64.load %v1237
+    %v1241 = i64.load %v1237, offset=8
+    %v1242 = i64.const 3
+    %v1243 = i64.mul %v1236, %v1242
+    %v1244 = i64.add %v1243, %v1240
+    %v1245 = i64.sub %v1244, %v1241
+    %v1246 = ptr.add %v2, 66064
+    i64.store %v1246, %v1, offset=8
+    i64.store %v1246, %v0
+    %v1249 = i64.load %v1246
+    %v1250 = i64.load %v1246, offset=8
+    %v1251 = i64.const 3
+    %v1252 = i64.mul %v1245, %v1251
+    %v1253 = i64.add %v1252, %v1249
+    %v1254 = i64.sub %v1253, %v1250
+    %v1255 = ptr.add %v2, 66072
+    i64.store %v1255, %v1, offset=8
+    i64.store %v1255, %v0
+    %v1258 = i64.load %v1255
+    %v1259 = i64.load %v1255, offset=8
+    %v1260 = i64.const 3
+    %v1261 = i64.mul %v1254, %v1260
+    %v1262 = i64.add %v1261, %v1258
+    %v1263 = i64.sub %v1262, %v1259
+    %v1264 = ptr.add %v2, 66080
+    i64.store %v1264, %v1, offset=8
+    i64.store %v1264, %v0
+    %v1267 = i64.load %v1264
+    %v1268 = i64.load %v1264, offset=8
+    %v1269 = i64.const 3
+    %v1270 = i64.mul %v1263, %v1269
+    %v1271 = i64.add %v1270, %v1267
+    %v1272 = i64.sub %v1271, %v1268
+    %v1273 = ptr.add %v2, 66088
+    i64.store %v1273, %v1, offset=8
+    i64.store %v1273, %v0
+    %v1276 = i64.load %v1273
+    %v1277 = i64.load %v1273, offset=8
+    %v1278 = i64.const 3
+    %v1279 = i64.mul %v1272, %v1278
+    %v1280 = i64.add %v1279, %v1276
+    %v1281 = i64.sub %v1280, %v1277
+    ret %v1281
+}
+
+export fn @adjacent_stores(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = stack.slot size=70000, align=16
+    %v3 = i64.const 0
+    %v4 = ptr.add %v2, 64960
+    i64.store %v4, %v0
+    i64.store %v4, %v1, offset=8
+    %v7 = i64.load %v4, offset=8
+    %v8 = i64.load %v4
+    %v9 = i64.const 3
+    %v10 = i64.const 0
+    %v11 = i64.add %v10, %v8
+    %v12 = i64.sub %v11, %v7
+    %v13 = ptr.add %v2, 64968
+    i64.store %v13, %v0
+    i64.store %v13, %v1, offset=8
+    %v16 = i64.load %v13, offset=8
+    %v17 = i64.load %v13
+    %v18 = i64.const 3
+    %v19 = i64.mul %v12, %v18
+    %v20 = i64.add %v19, %v17
+    %v21 = i64.sub %v20, %v16
+    %v22 = ptr.add %v2, 64976
+    i64.store %v22, %v0
+    i64.store %v22, %v1, offset=8
+    %v25 = i64.load %v22, offset=8
+    %v26 = i64.load %v22
+    %v27 = i64.const 3
+    %v28 = i64.mul %v21, %v27
+    %v29 = i64.add %v28, %v26
+    %v30 = i64.sub %v29, %v25
+    %v31 = ptr.add %v2, 64984
+    i64.store %v31, %v0
+    i64.store %v31, %v1, offset=8
+    %v34 = i64.load %v31, offset=8
+    %v35 = i64.load %v31
+    %v36 = i64.const 3
+    %v37 = i64.mul %v30, %v36
+    %v38 = i64.add %v37, %v35
+    %v39 = i64.sub %v38, %v34
+    %v40 = ptr.add %v2, 64992
+    i64.store %v40, %v0
+    i64.store %v40, %v1, offset=8
+    %v43 = i64.load %v40, offset=8
+    %v44 = i64.load %v40
+    %v45 = i64.const 3
+    %v46 = i64.mul %v39, %v45
+    %v47 = i64.add %v46, %v44
+    %v48 = i64.sub %v47, %v43
+    %v49 = ptr.add %v2, 65000
+    i64.store %v49, %v0
+    i64.store %v49, %v1, offset=8
+    %v52 = i64.load %v49, offset=8
+    %v53 = i64.load %v49
+    %v54 = i64.const 3
+    %v55 = i64.mul %v48, %v54
+    %v56 = i64.add %v55, %v53
+    %v57 = i64.sub %v56, %v52
+    %v58 = ptr.add %v2, 65008
+    i64.store %v58, %v0
+    i64.store %v58, %v1, offset=8
+    %v61 = i64.load %v58, offset=8
+    %v62 = i64.load %v58
+    %v63 = i64.const 3
+    %v64 = i64.mul %v57, %v63
+    %v65 = i64.add %v64, %v62
+    %v66 = i64.sub %v65, %v61
+    %v67 = ptr.add %v2, 65016
+    i64.store %v67, %v0
+    i64.store %v67, %v1, offset=8
+    %v70 = i64.load %v67, offset=8
+    %v71 = i64.load %v67
+    %v72 = i64.const 3
+    %v73 = i64.mul %v66, %v72
+    %v74 = i64.add %v73, %v71
+    %v75 = i64.sub %v74, %v70
+    %v76 = ptr.add %v2, 65024
+    i64.store %v76, %v0
+    i64.store %v76, %v1, offset=8
+    %v79 = i64.load %v76, offset=8
+    %v80 = i64.load %v76
+    %v81 = i64.const 3
+    %v82 = i64.mul %v75, %v81
+    %v83 = i64.add %v82, %v80
+    %v84 = i64.sub %v83, %v79
+    %v85 = ptr.add %v2, 65032
+    i64.store %v85, %v0
+    i64.store %v85, %v1, offset=8
+    %v88 = i64.load %v85, offset=8
+    %v89 = i64.load %v85
+    %v90 = i64.const 3
+    %v91 = i64.mul %v84, %v90
+    %v92 = i64.add %v91, %v89
+    %v93 = i64.sub %v92, %v88
+    %v94 = ptr.add %v2, 65040
+    i64.store %v94, %v0
+    i64.store %v94, %v1, offset=8
+    %v97 = i64.load %v94, offset=8
+    %v98 = i64.load %v94
+    %v99 = i64.const 3
+    %v100 = i64.mul %v93, %v99
+    %v101 = i64.add %v100, %v98
+    %v102 = i64.sub %v101, %v97
+    %v103 = ptr.add %v2, 65048
+    i64.store %v103, %v0
+    i64.store %v103, %v1, offset=8
+    %v106 = i64.load %v103, offset=8
+    %v107 = i64.load %v103
+    %v108 = i64.const 3
+    %v109 = i64.mul %v102, %v108
+    %v110 = i64.add %v109, %v107
+    %v111 = i64.sub %v110, %v106
+    %v112 = ptr.add %v2, 65056
+    i64.store %v112, %v0
+    i64.store %v112, %v1, offset=8
+    %v115 = i64.load %v112, offset=8
+    %v116 = i64.load %v112
+    %v117 = i64.const 3
+    %v118 = i64.mul %v111, %v117
+    %v119 = i64.add %v118, %v116
+    %v120 = i64.sub %v119, %v115
+    %v121 = ptr.add %v2, 65064
+    i64.store %v121, %v0
+    i64.store %v121, %v1, offset=8
+    %v124 = i64.load %v121, offset=8
+    %v125 = i64.load %v121
+    %v126 = i64.const 3
+    %v127 = i64.mul %v120, %v126
+    %v128 = i64.add %v127, %v125
+    %v129 = i64.sub %v128, %v124
+    %v130 = ptr.add %v2, 65072
+    i64.store %v130, %v0
+    i64.store %v130, %v1, offset=8
+    %v133 = i64.load %v130, offset=8
+    %v134 = i64.load %v130
+    %v135 = i64.const 3
+    %v136 = i64.mul %v129, %v135
+    %v137 = i64.add %v136, %v134
+    %v138 = i64.sub %v137, %v133
+    %v139 = ptr.add %v2, 65080
+    i64.store %v139, %v0
+    i64.store %v139, %v1, offset=8
+    %v142 = i64.load %v139, offset=8
+    %v143 = i64.load %v139
+    %v144 = i64.const 3
+    %v145 = i64.mul %v138, %v144
+    %v146 = i64.add %v145, %v143
+    %v147 = i64.sub %v146, %v142
+    %v148 = ptr.add %v2, 65088
+    i64.store %v148, %v0
+    i64.store %v148, %v1, offset=8
+    %v151 = i64.load %v148, offset=8
+    %v152 = i64.load %v148
+    %v153 = i64.const 3
+    %v154 = i64.mul %v147, %v153
+    %v155 = i64.add %v154, %v152
+    %v156 = i64.sub %v155, %v151
+    %v157 = ptr.add %v2, 65096
+    i64.store %v157, %v0
+    i64.store %v157, %v1, offset=8
+    %v160 = i64.load %v157, offset=8
+    %v161 = i64.load %v157
+    %v162 = i64.const 3
+    %v163 = i64.mul %v156, %v162
+    %v164 = i64.add %v163, %v161
+    %v165 = i64.sub %v164, %v160
+    %v166 = ptr.add %v2, 65104
+    i64.store %v166, %v0
+    i64.store %v166, %v1, offset=8
+    %v169 = i64.load %v166, offset=8
+    %v170 = i64.load %v166
+    %v171 = i64.const 3
+    %v172 = i64.mul %v165, %v171
+    %v173 = i64.add %v172, %v170
+    %v174 = i64.sub %v173, %v169
+    %v175 = ptr.add %v2, 65112
+    i64.store %v175, %v0
+    i64.store %v175, %v1, offset=8
+    %v178 = i64.load %v175, offset=8
+    %v179 = i64.load %v175
+    %v180 = i64.const 3
+    %v181 = i64.mul %v174, %v180
+    %v182 = i64.add %v181, %v179
+    %v183 = i64.sub %v182, %v178
+    %v184 = ptr.add %v2, 65120
+    i64.store %v184, %v0
+    i64.store %v184, %v1, offset=8
+    %v187 = i64.load %v184, offset=8
+    %v188 = i64.load %v184
+    %v189 = i64.const 3
+    %v190 = i64.mul %v183, %v189
+    %v191 = i64.add %v190, %v188
+    %v192 = i64.sub %v191, %v187
+    %v193 = ptr.add %v2, 65128
+    i64.store %v193, %v0
+    i64.store %v193, %v1, offset=8
+    %v196 = i64.load %v193, offset=8
+    %v197 = i64.load %v193
+    %v198 = i64.const 3
+    %v199 = i64.mul %v192, %v198
+    %v200 = i64.add %v199, %v197
+    %v201 = i64.sub %v200, %v196
+    %v202 = ptr.add %v2, 65136
+    i64.store %v202, %v0
+    i64.store %v202, %v1, offset=8
+    %v205 = i64.load %v202, offset=8
+    %v206 = i64.load %v202
+    %v207 = i64.const 3
+    %v208 = i64.mul %v201, %v207
+    %v209 = i64.add %v208, %v206
+    %v210 = i64.sub %v209, %v205
+    %v211 = ptr.add %v2, 65144
+    i64.store %v211, %v0
+    i64.store %v211, %v1, offset=8
+    %v214 = i64.load %v211, offset=8
+    %v215 = i64.load %v211
+    %v216 = i64.const 3
+    %v217 = i64.mul %v210, %v216
+    %v218 = i64.add %v217, %v215
+    %v219 = i64.sub %v218, %v214
+    %v220 = ptr.add %v2, 65152
+    i64.store %v220, %v0
+    i64.store %v220, %v1, offset=8
+    %v223 = i64.load %v220, offset=8
+    %v224 = i64.load %v220
+    %v225 = i64.const 3
+    %v226 = i64.mul %v219, %v225
+    %v227 = i64.add %v226, %v224
+    %v228 = i64.sub %v227, %v223
+    %v229 = ptr.add %v2, 65160
+    i64.store %v229, %v0
+    i64.store %v229, %v1, offset=8
+    %v232 = i64.load %v229, offset=8
+    %v233 = i64.load %v229
+    %v234 = i64.const 3
+    %v235 = i64.mul %v228, %v234
+    %v236 = i64.add %v235, %v233
+    %v237 = i64.sub %v236, %v232
+    %v238 = ptr.add %v2, 65168
+    i64.store %v238, %v0
+    i64.store %v238, %v1, offset=8
+    %v241 = i64.load %v238, offset=8
+    %v242 = i64.load %v238
+    %v243 = i64.const 3
+    %v244 = i64.mul %v237, %v243
+    %v245 = i64.add %v244, %v242
+    %v246 = i64.sub %v245, %v241
+    %v247 = ptr.add %v2, 65176
+    i64.store %v247, %v0
+    i64.store %v247, %v1, offset=8
+    %v250 = i64.load %v247, offset=8
+    %v251 = i64.load %v247
+    %v252 = i64.const 3
+    %v253 = i64.mul %v246, %v252
+    %v254 = i64.add %v253, %v251
+    %v255 = i64.sub %v254, %v250
+    %v256 = ptr.add %v2, 65184
+    i64.store %v256, %v0
+    i64.store %v256, %v1, offset=8
+    %v259 = i64.load %v256, offset=8
+    %v260 = i64.load %v256
+    %v261 = i64.const 3
+    %v262 = i64.mul %v255, %v261
+    %v263 = i64.add %v262, %v260
+    %v264 = i64.sub %v263, %v259
+    %v265 = ptr.add %v2, 65192
+    i64.store %v265, %v0
+    i64.store %v265, %v1, offset=8
+    %v268 = i64.load %v265, offset=8
+    %v269 = i64.load %v265
+    %v270 = i64.const 3
+    %v271 = i64.mul %v264, %v270
+    %v272 = i64.add %v271, %v269
+    %v273 = i64.sub %v272, %v268
+    %v274 = ptr.add %v2, 65200
+    i64.store %v274, %v0
+    i64.store %v274, %v1, offset=8
+    %v277 = i64.load %v274, offset=8
+    %v278 = i64.load %v274
+    %v279 = i64.const 3
+    %v280 = i64.mul %v273, %v279
+    %v281 = i64.add %v280, %v278
+    %v282 = i64.sub %v281, %v277
+    %v283 = ptr.add %v2, 65208
+    i64.store %v283, %v0
+    i64.store %v283, %v1, offset=8
+    %v286 = i64.load %v283, offset=8
+    %v287 = i64.load %v283
+    %v288 = i64.const 3
+    %v289 = i64.mul %v282, %v288
+    %v290 = i64.add %v289, %v287
+    %v291 = i64.sub %v290, %v286
+    %v292 = ptr.add %v2, 65216
+    i64.store %v292, %v0
+    i64.store %v292, %v1, offset=8
+    %v295 = i64.load %v292, offset=8
+    %v296 = i64.load %v292
+    %v297 = i64.const 3
+    %v298 = i64.mul %v291, %v297
+    %v299 = i64.add %v298, %v296
+    %v300 = i64.sub %v299, %v295
+    %v301 = ptr.add %v2, 65224
+    i64.store %v301, %v0
+    i64.store %v301, %v1, offset=8
+    %v304 = i64.load %v301, offset=8
+    %v305 = i64.load %v301
+    %v306 = i64.const 3
+    %v307 = i64.mul %v300, %v306
+    %v308 = i64.add %v307, %v305
+    %v309 = i64.sub %v308, %v304
+    %v310 = ptr.add %v2, 65232
+    i64.store %v310, %v0
+    i64.store %v310, %v1, offset=8
+    %v313 = i64.load %v310, offset=8
+    %v314 = i64.load %v310
+    %v315 = i64.const 3
+    %v316 = i64.mul %v309, %v315
+    %v317 = i64.add %v316, %v314
+    %v318 = i64.sub %v317, %v313
+    %v319 = ptr.add %v2, 65240
+    i64.store %v319, %v0
+    i64.store %v319, %v1, offset=8
+    %v322 = i64.load %v319, offset=8
+    %v323 = i64.load %v319
+    %v324 = i64.const 3
+    %v325 = i64.mul %v318, %v324
+    %v326 = i64.add %v325, %v323
+    %v327 = i64.sub %v326, %v322
+    %v328 = ptr.add %v2, 65248
+    i64.store %v328, %v0
+    i64.store %v328, %v1, offset=8
+    %v331 = i64.load %v328, offset=8
+    %v332 = i64.load %v328
+    %v333 = i64.const 3
+    %v334 = i64.mul %v327, %v333
+    %v335 = i64.add %v334, %v332
+    %v336 = i64.sub %v335, %v331
+    %v337 = ptr.add %v2, 65256
+    i64.store %v337, %v0
+    i64.store %v337, %v1, offset=8
+    %v340 = i64.load %v337, offset=8
+    %v341 = i64.load %v337
+    %v342 = i64.const 3
+    %v343 = i64.mul %v336, %v342
+    %v344 = i64.add %v343, %v341
+    %v345 = i64.sub %v344, %v340
+    %v346 = ptr.add %v2, 65264
+    i64.store %v346, %v0
+    i64.store %v346, %v1, offset=8
+    %v349 = i64.load %v346, offset=8
+    %v350 = i64.load %v346
+    %v351 = i64.const 3
+    %v352 = i64.mul %v345, %v351
+    %v353 = i64.add %v352, %v350
+    %v354 = i64.sub %v353, %v349
+    %v355 = ptr.add %v2, 65272
+    i64.store %v355, %v0
+    i64.store %v355, %v1, offset=8
+    %v358 = i64.load %v355, offset=8
+    %v359 = i64.load %v355
+    %v360 = i64.const 3
+    %v361 = i64.mul %v354, %v360
+    %v362 = i64.add %v361, %v359
+    %v363 = i64.sub %v362, %v358
+    %v364 = ptr.add %v2, 65280
+    i64.store %v364, %v0
+    i64.store %v364, %v1, offset=8
+    %v367 = i64.load %v364, offset=8
+    %v368 = i64.load %v364
+    %v369 = i64.const 3
+    %v370 = i64.mul %v363, %v369
+    %v371 = i64.add %v370, %v368
+    %v372 = i64.sub %v371, %v367
+    %v373 = ptr.add %v2, 65288
+    i64.store %v373, %v0
+    i64.store %v373, %v1, offset=8
+    %v376 = i64.load %v373, offset=8
+    %v377 = i64.load %v373
+    %v378 = i64.const 3
+    %v379 = i64.mul %v372, %v378
+    %v380 = i64.add %v379, %v377
+    %v381 = i64.sub %v380, %v376
+    %v382 = ptr.add %v2, 65296
+    i64.store %v382, %v0
+    i64.store %v382, %v1, offset=8
+    %v385 = i64.load %v382, offset=8
+    %v386 = i64.load %v382
+    %v387 = i64.const 3
+    %v388 = i64.mul %v381, %v387
+    %v389 = i64.add %v388, %v386
+    %v390 = i64.sub %v389, %v385
+    %v391 = ptr.add %v2, 65304
+    i64.store %v391, %v0
+    i64.store %v391, %v1, offset=8
+    %v394 = i64.load %v391, offset=8
+    %v395 = i64.load %v391
+    %v396 = i64.const 3
+    %v397 = i64.mul %v390, %v396
+    %v398 = i64.add %v397, %v395
+    %v399 = i64.sub %v398, %v394
+    %v400 = ptr.add %v2, 65312
+    i64.store %v400, %v0
+    i64.store %v400, %v1, offset=8
+    %v403 = i64.load %v400, offset=8
+    %v404 = i64.load %v400
+    %v405 = i64.const 3
+    %v406 = i64.mul %v399, %v405
+    %v407 = i64.add %v406, %v404
+    %v408 = i64.sub %v407, %v403
+    %v409 = ptr.add %v2, 65320
+    i64.store %v409, %v0
+    i64.store %v409, %v1, offset=8
+    %v412 = i64.load %v409, offset=8
+    %v413 = i64.load %v409
+    %v414 = i64.const 3
+    %v415 = i64.mul %v408, %v414
+    %v416 = i64.add %v415, %v413
+    %v417 = i64.sub %v416, %v412
+    %v418 = ptr.add %v2, 65328
+    i64.store %v418, %v0
+    i64.store %v418, %v1, offset=8
+    %v421 = i64.load %v418, offset=8
+    %v422 = i64.load %v418
+    %v423 = i64.const 3
+    %v424 = i64.mul %v417, %v423
+    %v425 = i64.add %v424, %v422
+    %v426 = i64.sub %v425, %v421
+    %v427 = ptr.add %v2, 65336
+    i64.store %v427, %v0
+    i64.store %v427, %v1, offset=8
+    %v430 = i64.load %v427, offset=8
+    %v431 = i64.load %v427
+    %v432 = i64.const 3
+    %v433 = i64.mul %v426, %v432
+    %v434 = i64.add %v433, %v431
+    %v435 = i64.sub %v434, %v430
+    %v436 = ptr.add %v2, 65344
+    i64.store %v436, %v0
+    i64.store %v436, %v1, offset=8
+    %v439 = i64.load %v436, offset=8
+    %v440 = i64.load %v436
+    %v441 = i64.const 3
+    %v442 = i64.mul %v435, %v441
+    %v443 = i64.add %v442, %v440
+    %v444 = i64.sub %v443, %v439
+    %v445 = ptr.add %v2, 65352
+    i64.store %v445, %v0
+    i64.store %v445, %v1, offset=8
+    %v448 = i64.load %v445, offset=8
+    %v449 = i64.load %v445
+    %v450 = i64.const 3
+    %v451 = i64.mul %v444, %v450
+    %v452 = i64.add %v451, %v449
+    %v453 = i64.sub %v452, %v448
+    %v454 = ptr.add %v2, 65360
+    i64.store %v454, %v0
+    i64.store %v454, %v1, offset=8
+    %v457 = i64.load %v454, offset=8
+    %v458 = i64.load %v454
+    %v459 = i64.const 3
+    %v460 = i64.mul %v453, %v459
+    %v461 = i64.add %v460, %v458
+    %v462 = i64.sub %v461, %v457
+    %v463 = ptr.add %v2, 65368
+    i64.store %v463, %v0
+    i64.store %v463, %v1, offset=8
+    %v466 = i64.load %v463, offset=8
+    %v467 = i64.load %v463
+    %v468 = i64.const 3
+    %v469 = i64.mul %v462, %v468
+    %v470 = i64.add %v469, %v467
+    %v471 = i64.sub %v470, %v466
+    %v472 = ptr.add %v2, 65376
+    i64.store %v472, %v0
+    i64.store %v472, %v1, offset=8
+    %v475 = i64.load %v472, offset=8
+    %v476 = i64.load %v472
+    %v477 = i64.const 3
+    %v478 = i64.mul %v471, %v477
+    %v479 = i64.add %v478, %v476
+    %v480 = i64.sub %v479, %v475
+    %v481 = ptr.add %v2, 65384
+    i64.store %v481, %v0
+    i64.store %v481, %v1, offset=8
+    %v484 = i64.load %v481, offset=8
+    %v485 = i64.load %v481
+    %v486 = i64.const 3
+    %v487 = i64.mul %v480, %v486
+    %v488 = i64.add %v487, %v485
+    %v489 = i64.sub %v488, %v484
+    %v490 = ptr.add %v2, 65392
+    i64.store %v490, %v0
+    i64.store %v490, %v1, offset=8
+    %v493 = i64.load %v490, offset=8
+    %v494 = i64.load %v490
+    %v495 = i64.const 3
+    %v496 = i64.mul %v489, %v495
+    %v497 = i64.add %v496, %v494
+    %v498 = i64.sub %v497, %v493
+    %v499 = ptr.add %v2, 65400
+    i64.store %v499, %v0
+    i64.store %v499, %v1, offset=8
+    %v502 = i64.load %v499, offset=8
+    %v503 = i64.load %v499
+    %v504 = i64.const 3
+    %v505 = i64.mul %v498, %v504
+    %v506 = i64.add %v505, %v503
+    %v507 = i64.sub %v506, %v502
+    %v508 = ptr.add %v2, 65408
+    i64.store %v508, %v0
+    i64.store %v508, %v1, offset=8
+    %v511 = i64.load %v508, offset=8
+    %v512 = i64.load %v508
+    %v513 = i64.const 3
+    %v514 = i64.mul %v507, %v513
+    %v515 = i64.add %v514, %v512
+    %v516 = i64.sub %v515, %v511
+    %v517 = ptr.add %v2, 65416
+    i64.store %v517, %v0
+    i64.store %v517, %v1, offset=8
+    %v520 = i64.load %v517, offset=8
+    %v521 = i64.load %v517
+    %v522 = i64.const 3
+    %v523 = i64.mul %v516, %v522
+    %v524 = i64.add %v523, %v521
+    %v525 = i64.sub %v524, %v520
+    %v526 = ptr.add %v2, 65424
+    i64.store %v526, %v0
+    i64.store %v526, %v1, offset=8
+    %v529 = i64.load %v526, offset=8
+    %v530 = i64.load %v526
+    %v531 = i64.const 3
+    %v532 = i64.mul %v525, %v531
+    %v533 = i64.add %v532, %v530
+    %v534 = i64.sub %v533, %v529
+    %v535 = ptr.add %v2, 65432
+    i64.store %v535, %v0
+    i64.store %v535, %v1, offset=8
+    %v538 = i64.load %v535, offset=8
+    %v539 = i64.load %v535
+    %v540 = i64.const 3
+    %v541 = i64.mul %v534, %v540
+    %v542 = i64.add %v541, %v539
+    %v543 = i64.sub %v542, %v538
+    %v544 = ptr.add %v2, 65440
+    i64.store %v544, %v0
+    i64.store %v544, %v1, offset=8
+    %v547 = i64.load %v544, offset=8
+    %v548 = i64.load %v544
+    %v549 = i64.const 3
+    %v550 = i64.mul %v543, %v549
+    %v551 = i64.add %v550, %v548
+    %v552 = i64.sub %v551, %v547
+    %v553 = ptr.add %v2, 65448
+    i64.store %v553, %v0
+    i64.store %v553, %v1, offset=8
+    %v556 = i64.load %v553, offset=8
+    %v557 = i64.load %v553
+    %v558 = i64.const 3
+    %v559 = i64.mul %v552, %v558
+    %v560 = i64.add %v559, %v557
+    %v561 = i64.sub %v560, %v556
+    %v562 = ptr.add %v2, 65456
+    i64.store %v562, %v0
+    i64.store %v562, %v1, offset=8
+    %v565 = i64.load %v562, offset=8
+    %v566 = i64.load %v562
+    %v567 = i64.const 3
+    %v568 = i64.mul %v561, %v567
+    %v569 = i64.add %v568, %v566
+    %v570 = i64.sub %v569, %v565
+    %v571 = ptr.add %v2, 65464
+    i64.store %v571, %v0
+    i64.store %v571, %v1, offset=8
+    %v574 = i64.load %v571, offset=8
+    %v575 = i64.load %v571
+    %v576 = i64.const 3
+    %v577 = i64.mul %v570, %v576
+    %v578 = i64.add %v577, %v575
+    %v579 = i64.sub %v578, %v574
+    %v580 = ptr.add %v2, 65472
+    i64.store %v580, %v0
+    i64.store %v580, %v1, offset=8
+    %v583 = i64.load %v580, offset=8
+    %v584 = i64.load %v580
+    %v585 = i64.const 3
+    %v586 = i64.mul %v579, %v585
+    %v587 = i64.add %v586, %v584
+    %v588 = i64.sub %v587, %v583
+    %v589 = ptr.add %v2, 65480
+    i64.store %v589, %v0
+    i64.store %v589, %v1, offset=8
+    %v592 = i64.load %v589, offset=8
+    %v593 = i64.load %v589
+    %v594 = i64.const 3
+    %v595 = i64.mul %v588, %v594
+    %v596 = i64.add %v595, %v593
+    %v597 = i64.sub %v596, %v592
+    %v598 = ptr.add %v2, 65488
+    i64.store %v598, %v0
+    i64.store %v598, %v1, offset=8
+    %v601 = i64.load %v598, offset=8
+    %v602 = i64.load %v598
+    %v603 = i64.const 3
+    %v604 = i64.mul %v597, %v603
+    %v605 = i64.add %v604, %v602
+    %v606 = i64.sub %v605, %v601
+    %v607 = ptr.add %v2, 65496
+    i64.store %v607, %v0
+    i64.store %v607, %v1, offset=8
+    %v610 = i64.load %v607, offset=8
+    %v611 = i64.load %v607
+    %v612 = i64.const 3
+    %v613 = i64.mul %v606, %v612
+    %v614 = i64.add %v613, %v611
+    %v615 = i64.sub %v614, %v610
+    %v616 = ptr.add %v2, 65504
+    i64.store %v616, %v0
+    i64.store %v616, %v1, offset=8
+    %v619 = i64.load %v616, offset=8
+    %v620 = i64.load %v616
+    %v621 = i64.const 3
+    %v622 = i64.mul %v615, %v621
+    %v623 = i64.add %v622, %v620
+    %v624 = i64.sub %v623, %v619
+    %v625 = ptr.add %v2, 65512
+    i64.store %v625, %v0
+    i64.store %v625, %v1, offset=8
+    %v628 = i64.load %v625, offset=8
+    %v629 = i64.load %v625
+    %v630 = i64.const 3
+    %v631 = i64.mul %v624, %v630
+    %v632 = i64.add %v631, %v629
+    %v633 = i64.sub %v632, %v628
+    %v634 = ptr.add %v2, 65520
+    i64.store %v634, %v0
+    i64.store %v634, %v1, offset=8
+    %v637 = i64.load %v634, offset=8
+    %v638 = i64.load %v634
+    %v639 = i64.const 3
+    %v640 = i64.mul %v633, %v639
+    %v641 = i64.add %v640, %v638
+    %v642 = i64.sub %v641, %v637
+    %v643 = ptr.add %v2, 65528
+    i64.store %v643, %v0
+    i64.store %v643, %v1, offset=8
+    %v646 = i64.load %v643, offset=8
+    %v647 = i64.load %v643
+    %v648 = i64.const 3
+    %v649 = i64.mul %v642, %v648
+    %v650 = i64.add %v649, %v647
+    %v651 = i64.sub %v650, %v646
+    %v652 = ptr.add %v2, 65536
+    i64.store %v652, %v0
+    i64.store %v652, %v1, offset=8
+    %v655 = i64.load %v652, offset=8
+    %v656 = i64.load %v652
+    %v657 = i64.const 3
+    %v658 = i64.mul %v651, %v657
+    %v659 = i64.add %v658, %v656
+    %v660 = i64.sub %v659, %v655
+    %v661 = ptr.add %v2, 65544
+    i64.store %v661, %v0
+    i64.store %v661, %v1, offset=8
+    %v664 = i64.load %v661, offset=8
+    %v665 = i64.load %v661
+    %v666 = i64.const 3
+    %v667 = i64.mul %v660, %v666
+    %v668 = i64.add %v667, %v665
+    %v669 = i64.sub %v668, %v664
+    %v670 = ptr.add %v2, 65552
+    i64.store %v670, %v0
+    i64.store %v670, %v1, offset=8
+    %v673 = i64.load %v670, offset=8
+    %v674 = i64.load %v670
+    %v675 = i64.const 3
+    %v676 = i64.mul %v669, %v675
+    %v677 = i64.add %v676, %v674
+    %v678 = i64.sub %v677, %v673
+    %v679 = ptr.add %v2, 65560
+    i64.store %v679, %v0
+    i64.store %v679, %v1, offset=8
+    %v682 = i64.load %v679, offset=8
+    %v683 = i64.load %v679
+    %v684 = i64.const 3
+    %v685 = i64.mul %v678, %v684
+    %v686 = i64.add %v685, %v683
+    %v687 = i64.sub %v686, %v682
+    %v688 = ptr.add %v2, 65568
+    i64.store %v688, %v0
+    i64.store %v688, %v1, offset=8
+    %v691 = i64.load %v688, offset=8
+    %v692 = i64.load %v688
+    %v693 = i64.const 3
+    %v694 = i64.mul %v687, %v693
+    %v695 = i64.add %v694, %v692
+    %v696 = i64.sub %v695, %v691
+    %v697 = ptr.add %v2, 65576
+    i64.store %v697, %v0
+    i64.store %v697, %v1, offset=8
+    %v700 = i64.load %v697, offset=8
+    %v701 = i64.load %v697
+    %v702 = i64.const 3
+    %v703 = i64.mul %v696, %v702
+    %v704 = i64.add %v703, %v701
+    %v705 = i64.sub %v704, %v700
+    %v706 = ptr.add %v2, 65584
+    i64.store %v706, %v0
+    i64.store %v706, %v1, offset=8
+    %v709 = i64.load %v706, offset=8
+    %v710 = i64.load %v706
+    %v711 = i64.const 3
+    %v712 = i64.mul %v705, %v711
+    %v713 = i64.add %v712, %v710
+    %v714 = i64.sub %v713, %v709
+    %v715 = ptr.add %v2, 65592
+    i64.store %v715, %v0
+    i64.store %v715, %v1, offset=8
+    %v718 = i64.load %v715, offset=8
+    %v719 = i64.load %v715
+    %v720 = i64.const 3
+    %v721 = i64.mul %v714, %v720
+    %v722 = i64.add %v721, %v719
+    %v723 = i64.sub %v722, %v718
+    %v724 = ptr.add %v2, 65600
+    i64.store %v724, %v0
+    i64.store %v724, %v1, offset=8
+    %v727 = i64.load %v724, offset=8
+    %v728 = i64.load %v724
+    %v729 = i64.const 3
+    %v730 = i64.mul %v723, %v729
+    %v731 = i64.add %v730, %v728
+    %v732 = i64.sub %v731, %v727
+    %v733 = ptr.add %v2, 65608
+    i64.store %v733, %v0
+    i64.store %v733, %v1, offset=8
+    %v736 = i64.load %v733, offset=8
+    %v737 = i64.load %v733
+    %v738 = i64.const 3
+    %v739 = i64.mul %v732, %v738
+    %v740 = i64.add %v739, %v737
+    %v741 = i64.sub %v740, %v736
+    %v742 = ptr.add %v2, 65616
+    i64.store %v742, %v0
+    i64.store %v742, %v1, offset=8
+    %v745 = i64.load %v742, offset=8
+    %v746 = i64.load %v742
+    %v747 = i64.const 3
+    %v748 = i64.mul %v741, %v747
+    %v749 = i64.add %v748, %v746
+    %v750 = i64.sub %v749, %v745
+    %v751 = ptr.add %v2, 65624
+    i64.store %v751, %v0
+    i64.store %v751, %v1, offset=8
+    %v754 = i64.load %v751, offset=8
+    %v755 = i64.load %v751
+    %v756 = i64.const 3
+    %v757 = i64.mul %v750, %v756
+    %v758 = i64.add %v757, %v755
+    %v759 = i64.sub %v758, %v754
+    %v760 = ptr.add %v2, 65632
+    i64.store %v760, %v0
+    i64.store %v760, %v1, offset=8
+    %v763 = i64.load %v760, offset=8
+    %v764 = i64.load %v760
+    %v765 = i64.const 3
+    %v766 = i64.mul %v759, %v765
+    %v767 = i64.add %v766, %v764
+    %v768 = i64.sub %v767, %v763
+    %v769 = ptr.add %v2, 65640
+    i64.store %v769, %v0
+    i64.store %v769, %v1, offset=8
+    %v772 = i64.load %v769, offset=8
+    %v773 = i64.load %v769
+    %v774 = i64.const 3
+    %v775 = i64.mul %v768, %v774
+    %v776 = i64.add %v775, %v773
+    %v777 = i64.sub %v776, %v772
+    %v778 = ptr.add %v2, 65648
+    i64.store %v778, %v0
+    i64.store %v778, %v1, offset=8
+    %v781 = i64.load %v778, offset=8
+    %v782 = i64.load %v778
+    %v783 = i64.const 3
+    %v784 = i64.mul %v777, %v783
+    %v785 = i64.add %v784, %v782
+    %v786 = i64.sub %v785, %v781
+    %v787 = ptr.add %v2, 65656
+    i64.store %v787, %v0
+    i64.store %v787, %v1, offset=8
+    %v790 = i64.load %v787, offset=8
+    %v791 = i64.load %v787
+    %v792 = i64.const 3
+    %v793 = i64.mul %v786, %v792
+    %v794 = i64.add %v793, %v791
+    %v795 = i64.sub %v794, %v790
+    %v796 = ptr.add %v2, 65664
+    i64.store %v796, %v0
+    i64.store %v796, %v1, offset=8
+    %v799 = i64.load %v796, offset=8
+    %v800 = i64.load %v796
+    %v801 = i64.const 3
+    %v802 = i64.mul %v795, %v801
+    %v803 = i64.add %v802, %v800
+    %v804 = i64.sub %v803, %v799
+    %v805 = ptr.add %v2, 65672
+    i64.store %v805, %v0
+    i64.store %v805, %v1, offset=8
+    %v808 = i64.load %v805, offset=8
+    %v809 = i64.load %v805
+    %v810 = i64.const 3
+    %v811 = i64.mul %v804, %v810
+    %v812 = i64.add %v811, %v809
+    %v813 = i64.sub %v812, %v808
+    %v814 = ptr.add %v2, 65680
+    i64.store %v814, %v0
+    i64.store %v814, %v1, offset=8
+    %v817 = i64.load %v814, offset=8
+    %v818 = i64.load %v814
+    %v819 = i64.const 3
+    %v820 = i64.mul %v813, %v819
+    %v821 = i64.add %v820, %v818
+    %v822 = i64.sub %v821, %v817
+    %v823 = ptr.add %v2, 65688
+    i64.store %v823, %v0
+    i64.store %v823, %v1, offset=8
+    %v826 = i64.load %v823, offset=8
+    %v827 = i64.load %v823
+    %v828 = i64.const 3
+    %v829 = i64.mul %v822, %v828
+    %v830 = i64.add %v829, %v827
+    %v831 = i64.sub %v830, %v826
+    %v832 = ptr.add %v2, 65696
+    i64.store %v832, %v0
+    i64.store %v832, %v1, offset=8
+    %v835 = i64.load %v832, offset=8
+    %v836 = i64.load %v832
+    %v837 = i64.const 3
+    %v838 = i64.mul %v831, %v837
+    %v839 = i64.add %v838, %v836
+    %v840 = i64.sub %v839, %v835
+    %v841 = ptr.add %v2, 65704
+    i64.store %v841, %v0
+    i64.store %v841, %v1, offset=8
+    %v844 = i64.load %v841, offset=8
+    %v845 = i64.load %v841
+    %v846 = i64.const 3
+    %v847 = i64.mul %v840, %v846
+    %v848 = i64.add %v847, %v845
+    %v849 = i64.sub %v848, %v844
+    %v850 = ptr.add %v2, 65712
+    i64.store %v850, %v0
+    i64.store %v850, %v1, offset=8
+    %v853 = i64.load %v850, offset=8
+    %v854 = i64.load %v850
+    %v855 = i64.const 3
+    %v856 = i64.mul %v849, %v855
+    %v857 = i64.add %v856, %v854
+    %v858 = i64.sub %v857, %v853
+    %v859 = ptr.add %v2, 65720
+    i64.store %v859, %v0
+    i64.store %v859, %v1, offset=8
+    %v862 = i64.load %v859, offset=8
+    %v863 = i64.load %v859
+    %v864 = i64.const 3
+    %v865 = i64.mul %v858, %v864
+    %v866 = i64.add %v865, %v863
+    %v867 = i64.sub %v866, %v862
+    %v868 = ptr.add %v2, 65728
+    i64.store %v868, %v0
+    i64.store %v868, %v1, offset=8
+    %v871 = i64.load %v868, offset=8
+    %v872 = i64.load %v868
+    %v873 = i64.const 3
+    %v874 = i64.mul %v867, %v873
+    %v875 = i64.add %v874, %v872
+    %v876 = i64.sub %v875, %v871
+    %v877 = ptr.add %v2, 65736
+    i64.store %v877, %v0
+    i64.store %v877, %v1, offset=8
+    %v880 = i64.load %v877, offset=8
+    %v881 = i64.load %v877
+    %v882 = i64.const 3
+    %v883 = i64.mul %v876, %v882
+    %v884 = i64.add %v883, %v881
+    %v885 = i64.sub %v884, %v880
+    %v886 = ptr.add %v2, 65744
+    i64.store %v886, %v0
+    i64.store %v886, %v1, offset=8
+    %v889 = i64.load %v886, offset=8
+    %v890 = i64.load %v886
+    %v891 = i64.const 3
+    %v892 = i64.mul %v885, %v891
+    %v893 = i64.add %v892, %v890
+    %v894 = i64.sub %v893, %v889
+    %v895 = ptr.add %v2, 65752
+    i64.store %v895, %v0
+    i64.store %v895, %v1, offset=8
+    %v898 = i64.load %v895, offset=8
+    %v899 = i64.load %v895
+    %v900 = i64.const 3
+    %v901 = i64.mul %v894, %v900
+    %v902 = i64.add %v901, %v899
+    %v903 = i64.sub %v902, %v898
+    %v904 = ptr.add %v2, 65760
+    i64.store %v904, %v0
+    i64.store %v904, %v1, offset=8
+    %v907 = i64.load %v904, offset=8
+    %v908 = i64.load %v904
+    %v909 = i64.const 3
+    %v910 = i64.mul %v903, %v909
+    %v911 = i64.add %v910, %v908
+    %v912 = i64.sub %v911, %v907
+    %v913 = ptr.add %v2, 65768
+    i64.store %v913, %v0
+    i64.store %v913, %v1, offset=8
+    %v916 = i64.load %v913, offset=8
+    %v917 = i64.load %v913
+    %v918 = i64.const 3
+    %v919 = i64.mul %v912, %v918
+    %v920 = i64.add %v919, %v917
+    %v921 = i64.sub %v920, %v916
+    %v922 = ptr.add %v2, 65776
+    i64.store %v922, %v0
+    i64.store %v922, %v1, offset=8
+    %v925 = i64.load %v922, offset=8
+    %v926 = i64.load %v922
+    %v927 = i64.const 3
+    %v928 = i64.mul %v921, %v927
+    %v929 = i64.add %v928, %v926
+    %v930 = i64.sub %v929, %v925
+    %v931 = ptr.add %v2, 65784
+    i64.store %v931, %v0
+    i64.store %v931, %v1, offset=8
+    %v934 = i64.load %v931, offset=8
+    %v935 = i64.load %v931
+    %v936 = i64.const 3
+    %v937 = i64.mul %v930, %v936
+    %v938 = i64.add %v937, %v935
+    %v939 = i64.sub %v938, %v934
+    %v940 = ptr.add %v2, 65792
+    i64.store %v940, %v0
+    i64.store %v940, %v1, offset=8
+    %v943 = i64.load %v940, offset=8
+    %v944 = i64.load %v940
+    %v945 = i64.const 3
+    %v946 = i64.mul %v939, %v945
+    %v947 = i64.add %v946, %v944
+    %v948 = i64.sub %v947, %v943
+    %v949 = ptr.add %v2, 65800
+    i64.store %v949, %v0
+    i64.store %v949, %v1, offset=8
+    %v952 = i64.load %v949, offset=8
+    %v953 = i64.load %v949
+    %v954 = i64.const 3
+    %v955 = i64.mul %v948, %v954
+    %v956 = i64.add %v955, %v953
+    %v957 = i64.sub %v956, %v952
+    %v958 = ptr.add %v2, 65808
+    i64.store %v958, %v0
+    i64.store %v958, %v1, offset=8
+    %v961 = i64.load %v958, offset=8
+    %v962 = i64.load %v958
+    %v963 = i64.const 3
+    %v964 = i64.mul %v957, %v963
+    %v965 = i64.add %v964, %v962
+    %v966 = i64.sub %v965, %v961
+    %v967 = ptr.add %v2, 65816
+    i64.store %v967, %v0
+    i64.store %v967, %v1, offset=8
+    %v970 = i64.load %v967, offset=8
+    %v971 = i64.load %v967
+    %v972 = i64.const 3
+    %v973 = i64.mul %v966, %v972
+    %v974 = i64.add %v973, %v971
+    %v975 = i64.sub %v974, %v970
+    %v976 = ptr.add %v2, 65824
+    i64.store %v976, %v0
+    i64.store %v976, %v1, offset=8
+    %v979 = i64.load %v976, offset=8
+    %v980 = i64.load %v976
+    %v981 = i64.const 3
+    %v982 = i64.mul %v975, %v981
+    %v983 = i64.add %v982, %v980
+    %v984 = i64.sub %v983, %v979
+    %v985 = ptr.add %v2, 65832
+    i64.store %v985, %v0
+    i64.store %v985, %v1, offset=8
+    %v988 = i64.load %v985, offset=8
+    %v989 = i64.load %v985
+    %v990 = i64.const 3
+    %v991 = i64.mul %v984, %v990
+    %v992 = i64.add %v991, %v989
+    %v993 = i64.sub %v992, %v988
+    %v994 = ptr.add %v2, 65840
+    i64.store %v994, %v0
+    i64.store %v994, %v1, offset=8
+    %v997 = i64.load %v994, offset=8
+    %v998 = i64.load %v994
+    %v999 = i64.const 3
+    %v1000 = i64.mul %v993, %v999
+    %v1001 = i64.add %v1000, %v998
+    %v1002 = i64.sub %v1001, %v997
+    %v1003 = ptr.add %v2, 65848
+    i64.store %v1003, %v0
+    i64.store %v1003, %v1, offset=8
+    %v1006 = i64.load %v1003, offset=8
+    %v1007 = i64.load %v1003
+    %v1008 = i64.const 3
+    %v1009 = i64.mul %v1002, %v1008
+    %v1010 = i64.add %v1009, %v1007
+    %v1011 = i64.sub %v1010, %v1006
+    %v1012 = ptr.add %v2, 65856
+    i64.store %v1012, %v0
+    i64.store %v1012, %v1, offset=8
+    %v1015 = i64.load %v1012, offset=8
+    %v1016 = i64.load %v1012
+    %v1017 = i64.const 3
+    %v1018 = i64.mul %v1011, %v1017
+    %v1019 = i64.add %v1018, %v1016
+    %v1020 = i64.sub %v1019, %v1015
+    %v1021 = ptr.add %v2, 65864
+    i64.store %v1021, %v0
+    i64.store %v1021, %v1, offset=8
+    %v1024 = i64.load %v1021, offset=8
+    %v1025 = i64.load %v1021
+    %v1026 = i64.const 3
+    %v1027 = i64.mul %v1020, %v1026
+    %v1028 = i64.add %v1027, %v1025
+    %v1029 = i64.sub %v1028, %v1024
+    %v1030 = ptr.add %v2, 65872
+    i64.store %v1030, %v0
+    i64.store %v1030, %v1, offset=8
+    %v1033 = i64.load %v1030, offset=8
+    %v1034 = i64.load %v1030
+    %v1035 = i64.const 3
+    %v1036 = i64.mul %v1029, %v1035
+    %v1037 = i64.add %v1036, %v1034
+    %v1038 = i64.sub %v1037, %v1033
+    %v1039 = ptr.add %v2, 65880
+    i64.store %v1039, %v0
+    i64.store %v1039, %v1, offset=8
+    %v1042 = i64.load %v1039, offset=8
+    %v1043 = i64.load %v1039
+    %v1044 = i64.const 3
+    %v1045 = i64.mul %v1038, %v1044
+    %v1046 = i64.add %v1045, %v1043
+    %v1047 = i64.sub %v1046, %v1042
+    %v1048 = ptr.add %v2, 65888
+    i64.store %v1048, %v0
+    i64.store %v1048, %v1, offset=8
+    %v1051 = i64.load %v1048, offset=8
+    %v1052 = i64.load %v1048
+    %v1053 = i64.const 3
+    %v1054 = i64.mul %v1047, %v1053
+    %v1055 = i64.add %v1054, %v1052
+    %v1056 = i64.sub %v1055, %v1051
+    %v1057 = ptr.add %v2, 65896
+    i64.store %v1057, %v0
+    i64.store %v1057, %v1, offset=8
+    %v1060 = i64.load %v1057, offset=8
+    %v1061 = i64.load %v1057
+    %v1062 = i64.const 3
+    %v1063 = i64.mul %v1056, %v1062
+    %v1064 = i64.add %v1063, %v1061
+    %v1065 = i64.sub %v1064, %v1060
+    %v1066 = ptr.add %v2, 65904
+    i64.store %v1066, %v0
+    i64.store %v1066, %v1, offset=8
+    %v1069 = i64.load %v1066, offset=8
+    %v1070 = i64.load %v1066
+    %v1071 = i64.const 3
+    %v1072 = i64.mul %v1065, %v1071
+    %v1073 = i64.add %v1072, %v1070
+    %v1074 = i64.sub %v1073, %v1069
+    %v1075 = ptr.add %v2, 65912
+    i64.store %v1075, %v0
+    i64.store %v1075, %v1, offset=8
+    %v1078 = i64.load %v1075, offset=8
+    %v1079 = i64.load %v1075
+    %v1080 = i64.const 3
+    %v1081 = i64.mul %v1074, %v1080
+    %v1082 = i64.add %v1081, %v1079
+    %v1083 = i64.sub %v1082, %v1078
+    %v1084 = ptr.add %v2, 65920
+    i64.store %v1084, %v0
+    i64.store %v1084, %v1, offset=8
+    %v1087 = i64.load %v1084, offset=8
+    %v1088 = i64.load %v1084
+    %v1089 = i64.const 3
+    %v1090 = i64.mul %v1083, %v1089
+    %v1091 = i64.add %v1090, %v1088
+    %v1092 = i64.sub %v1091, %v1087
+    %v1093 = ptr.add %v2, 65928
+    i64.store %v1093, %v0
+    i64.store %v1093, %v1, offset=8
+    %v1096 = i64.load %v1093, offset=8
+    %v1097 = i64.load %v1093
+    %v1098 = i64.const 3
+    %v1099 = i64.mul %v1092, %v1098
+    %v1100 = i64.add %v1099, %v1097
+    %v1101 = i64.sub %v1100, %v1096
+    %v1102 = ptr.add %v2, 65936
+    i64.store %v1102, %v0
+    i64.store %v1102, %v1, offset=8
+    %v1105 = i64.load %v1102, offset=8
+    %v1106 = i64.load %v1102
+    %v1107 = i64.const 3
+    %v1108 = i64.mul %v1101, %v1107
+    %v1109 = i64.add %v1108, %v1106
+    %v1110 = i64.sub %v1109, %v1105
+    %v1111 = ptr.add %v2, 65944
+    i64.store %v1111, %v0
+    i64.store %v1111, %v1, offset=8
+    %v1114 = i64.load %v1111, offset=8
+    %v1115 = i64.load %v1111
+    %v1116 = i64.const 3
+    %v1117 = i64.mul %v1110, %v1116
+    %v1118 = i64.add %v1117, %v1115
+    %v1119 = i64.sub %v1118, %v1114
+    %v1120 = ptr.add %v2, 65952
+    i64.store %v1120, %v0
+    i64.store %v1120, %v1, offset=8
+    %v1123 = i64.load %v1120, offset=8
+    %v1124 = i64.load %v1120
+    %v1125 = i64.const 3
+    %v1126 = i64.mul %v1119, %v1125
+    %v1127 = i64.add %v1126, %v1124
+    %v1128 = i64.sub %v1127, %v1123
+    %v1129 = ptr.add %v2, 65960
+    i64.store %v1129, %v0
+    i64.store %v1129, %v1, offset=8
+    %v1132 = i64.load %v1129, offset=8
+    %v1133 = i64.load %v1129
+    %v1134 = i64.const 3
+    %v1135 = i64.mul %v1128, %v1134
+    %v1136 = i64.add %v1135, %v1133
+    %v1137 = i64.sub %v1136, %v1132
+    %v1138 = ptr.add %v2, 65968
+    i64.store %v1138, %v0
+    i64.store %v1138, %v1, offset=8
+    %v1141 = i64.load %v1138, offset=8
+    %v1142 = i64.load %v1138
+    %v1143 = i64.const 3
+    %v1144 = i64.mul %v1137, %v1143
+    %v1145 = i64.add %v1144, %v1142
+    %v1146 = i64.sub %v1145, %v1141
+    %v1147 = ptr.add %v2, 65976
+    i64.store %v1147, %v0
+    i64.store %v1147, %v1, offset=8
+    %v1150 = i64.load %v1147, offset=8
+    %v1151 = i64.load %v1147
+    %v1152 = i64.const 3
+    %v1153 = i64.mul %v1146, %v1152
+    %v1154 = i64.add %v1153, %v1151
+    %v1155 = i64.sub %v1154, %v1150
+    %v1156 = ptr.add %v2, 65984
+    i64.store %v1156, %v0
+    i64.store %v1156, %v1, offset=8
+    %v1159 = i64.load %v1156, offset=8
+    %v1160 = i64.load %v1156
+    %v1161 = i64.const 3
+    %v1162 = i64.mul %v1155, %v1161
+    %v1163 = i64.add %v1162, %v1160
+    %v1164 = i64.sub %v1163, %v1159
+    %v1165 = ptr.add %v2, 65992
+    i64.store %v1165, %v0
+    i64.store %v1165, %v1, offset=8
+    %v1168 = i64.load %v1165, offset=8
+    %v1169 = i64.load %v1165
+    %v1170 = i64.const 3
+    %v1171 = i64.mul %v1164, %v1170
+    %v1172 = i64.add %v1171, %v1169
+    %v1173 = i64.sub %v1172, %v1168
+    %v1174 = ptr.add %v2, 66000
+    i64.store %v1174, %v0
+    i64.store %v1174, %v1, offset=8
+    %v1177 = i64.load %v1174, offset=8
+    %v1178 = i64.load %v1174
+    %v1179 = i64.const 3
+    %v1180 = i64.mul %v1173, %v1179
+    %v1181 = i64.add %v1180, %v1178
+    %v1182 = i64.sub %v1181, %v1177
+    %v1183 = ptr.add %v2, 66008
+    i64.store %v1183, %v0
+    i64.store %v1183, %v1, offset=8
+    %v1186 = i64.load %v1183, offset=8
+    %v1187 = i64.load %v1183
+    %v1188 = i64.const 3
+    %v1189 = i64.mul %v1182, %v1188
+    %v1190 = i64.add %v1189, %v1187
+    %v1191 = i64.sub %v1190, %v1186
+    %v1192 = ptr.add %v2, 66016
+    i64.store %v1192, %v0
+    i64.store %v1192, %v1, offset=8
+    %v1195 = i64.load %v1192, offset=8
+    %v1196 = i64.load %v1192
+    %v1197 = i64.const 3
+    %v1198 = i64.mul %v1191, %v1197
+    %v1199 = i64.add %v1198, %v1196
+    %v1200 = i64.sub %v1199, %v1195
+    %v1201 = ptr.add %v2, 66024
+    i64.store %v1201, %v0
+    i64.store %v1201, %v1, offset=8
+    %v1204 = i64.load %v1201, offset=8
+    %v1205 = i64.load %v1201
+    %v1206 = i64.const 3
+    %v1207 = i64.mul %v1200, %v1206
+    %v1208 = i64.add %v1207, %v1205
+    %v1209 = i64.sub %v1208, %v1204
+    %v1210 = ptr.add %v2, 66032
+    i64.store %v1210, %v0
+    i64.store %v1210, %v1, offset=8
+    %v1213 = i64.load %v1210, offset=8
+    %v1214 = i64.load %v1210
+    %v1215 = i64.const 3
+    %v1216 = i64.mul %v1209, %v1215
+    %v1217 = i64.add %v1216, %v1214
+    %v1218 = i64.sub %v1217, %v1213
+    %v1219 = ptr.add %v2, 66040
+    i64.store %v1219, %v0
+    i64.store %v1219, %v1, offset=8
+    %v1222 = i64.load %v1219, offset=8
+    %v1223 = i64.load %v1219
+    %v1224 = i64.const 3
+    %v1225 = i64.mul %v1218, %v1224
+    %v1226 = i64.add %v1225, %v1223
+    %v1227 = i64.sub %v1226, %v1222
+    %v1228 = ptr.add %v2, 66048
+    i64.store %v1228, %v0
+    i64.store %v1228, %v1, offset=8
+    %v1231 = i64.load %v1228, offset=8
+    %v1232 = i64.load %v1228
+    %v1233 = i64.const 3
+    %v1234 = i64.mul %v1227, %v1233
+    %v1235 = i64.add %v1234, %v1232
+    %v1236 = i64.sub %v1235, %v1231
+    %v1237 = ptr.add %v2, 66056
+    i64.store %v1237, %v0
+    i64.store %v1237, %v1, offset=8
+    %v1240 = i64.load %v1237, offset=8
+    %v1241 = i64.load %v1237
+    %v1242 = i64.const 3
+    %v1243 = i64.mul %v1236, %v1242
+    %v1244 = i64.add %v1243, %v1241
+    %v1245 = i64.sub %v1244, %v1240
+    %v1246 = ptr.add %v2, 66064
+    i64.store %v1246, %v0
+    i64.store %v1246, %v1, offset=8
+    %v1249 = i64.load %v1246, offset=8
+    %v1250 = i64.load %v1246
+    %v1251 = i64.const 3
+    %v1252 = i64.mul %v1245, %v1251
+    %v1253 = i64.add %v1252, %v1250
+    %v1254 = i64.sub %v1253, %v1249
+    %v1255 = ptr.add %v2, 66072
+    i64.store %v1255, %v0
+    i64.store %v1255, %v1, offset=8
+    %v1258 = i64.load %v1255, offset=8
+    %v1259 = i64.load %v1255
+    %v1260 = i64.const 3
+    %v1261 = i64.mul %v1254, %v1260
+    %v1262 = i64.add %v1261, %v1259
+    %v1263 = i64.sub %v1262, %v1258
+    %v1264 = ptr.add %v2, 66080
+    i64.store %v1264, %v0
+    i64.store %v1264, %v1, offset=8
+    %v1267 = i64.load %v1264, offset=8
+    %v1268 = i64.load %v1264
+    %v1269 = i64.const 3
+    %v1270 = i64.mul %v1263, %v1269
+    %v1271 = i64.add %v1270, %v1268
+    %v1272 = i64.sub %v1271, %v1267
+    %v1273 = ptr.add %v2, 66088
+    i64.store %v1273, %v0
+    i64.store %v1273, %v1, offset=8
+    %v1276 = i64.load %v1273, offset=8
+    %v1277 = i64.load %v1273
+    %v1278 = i64.const 3
+    %v1279 = i64.mul %v1272, %v1278
+    %v1280 = i64.add %v1279, %v1277
+    %v1281 = i64.sub %v1280, %v1276
+    ret %v1281
+}
