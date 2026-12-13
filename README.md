@@ -175,7 +175,8 @@ cargo check --features jit
 ```
 
 The end-to-end tests in `tests/e2e_macos/` build, link and run real programs on
-macOS.
+AArch64 macOS. On x86-64 Unix hosts, `tests/jit_x86_64.rs` runs JIT-compiled
+code instead.
 
 ## Docs
 

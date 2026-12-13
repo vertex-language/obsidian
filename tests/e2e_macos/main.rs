@@ -3,6 +3,10 @@
 //! 2. `.obs` IR -> `obsidian-codegen-aarch64` -> In-Memory `MAP_JIT` execution of `@max_pair_at` (`LDP` + barrel shift + `CSEL`).
 //! 3. `.obs` IR -> `obsidian-codegen-aarch64` -> In-Memory `MAP_JIT` execution of `@sum_to_n` (Basic Block Parameter loop).
 
+// These tests run arm64 code in-process (MAP_JIT, x29 reads) and launch
+// Mach-O executables, so they build only on Apple Silicon macOS.
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
 use std::process::Command;
 use obsidian::{codegen_aarch64, ir, macho};
 
