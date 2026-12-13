@@ -38,6 +38,7 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     let sh_name_debug_line = push_cstr(&mut shstrtab, ".debug_line");
     let sh_name_debug_info = push_cstr(&mut shstrtab, ".debug_info");
     let sh_name_debug_abbrev = push_cstr(&mut shstrtab, ".debug_abbrev");
+    let sh_name_note_gnu_stack = push_cstr(&mut shstrtab, ".note.GNU-stack");
     let mut sh_name_custom: Vec<u32> = Vec::with_capacity(art.custom_sections.len());
     let mut sh_name_rela_custom: Vec<u32> = Vec::with_capacity(art.custom_sections.len());
     for csec in &art.custom_sections {
@@ -140,6 +141,16 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     }
     let first_global_sym_idx = (ordered_syms.len() + 1) as u32;
 
+    // An undefined thread-local (another object's, such as another codegen
+    // unit's) is imported like any symbol, but ELF linkers require it typed
+    // `STT_TLS`: it's the one a TLS relocation refers to.
+    let mut tls_import = vec![false; art.symbols.len()];
+    for rel in art.relocs.iter().chain(art.custom_relocs.iter().map(|(_, r)| r)) {
+        if is_tls_reloc(rel.kind) && art.symbols[rel.sym.index()].kind == SymbolKind::Extern {
+            tls_import[rel.sym.index()] = true;
+        }
+    }
+
     // Pass 2: Global / Weak / Extern symbols (`Linkage::Export` | `Linkage::Weak` | `Linkage::Extern`)
     for (orig_idx, sym) in art.symbols.iter().enumerate() {
         if sym.linkage != Linkage::Local {
@@ -147,7 +158,8 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
             sym_remap[orig_idx] = elf_sym_idx;
             let name_off = push_cstr(&mut strtab, &sym.name);
             let bind = if sym.linkage == Linkage::Weak { 2u8 } else { STB_GLOBAL }; // STB_WEAK = 2
-            let st_info = (bind << 4) | map_sym_type(sym.kind);
+            let kind = if tls_import[orig_idx] { SymbolKind::Tls } else { sym.kind };
+            let st_info = (bind << 4) | map_sym_type(kind);
             let shndx = map_sec(sym);
             ordered_syms.push((orig_idx, name_off, st_info, shndx));
         }
@@ -188,7 +200,11 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
             _                 => continue,
         };
         let elf_sym_idx = sym_remap[rel.sym.index()] as u64;
-        let r_type = elf_reloc_type(art.target.arch, rel.kind) as u64;
+        let r_type = if is_x86_64_branch(art, rel) {
+            R_X86_64_PLT32
+        } else {
+            elf_reloc_type(art.target.arch, rel.kind) as u64
+        };
         let r_info = (elf_sym_idx << 32) | r_type;
         target_buf.push_u64(rel.offset as u64);
         target_buf.push_u64(r_info);
@@ -397,6 +413,12 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
         }
     }
 
+    // An empty `.note.GNU-stack` says the code doesn't need an executable
+    // stack: without it, GNU ld makes the program's stack executable (and
+    // warns that this will become an error).
+    write_shdr64(&mut out, sh_name_note_gnu_stack, SHT_PROGBITS, 0, 0, off_shstrtab, 0, 0, 0, 1, 0);
+    shnum += 1;
+
     // 7. Populate the 64-byte Elf64_Ehdr at the start of `out.buf`:
     let mut ehdr = EndianBuf::new(64, is_be);
     ehdr.push_bytes(&ELF_MAGIC);
@@ -421,6 +443,39 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
 
     out.buf[0..64].copy_from_slice(&ehdr.buf);
     out.buf
+}
+
+/// Whether `kind` addresses a thread-local through the TLS block.
+const fn is_tls_reloc(kind: obsidian_obj::RelocKind) -> bool {
+    use obsidian_obj::RelocKind;
+    matches!(
+        kind,
+        RelocKind::X86GotTpoff32 | RelocKind::AArch64TlsIeGotTprelPage21 | RelocKind::AArch64TlsIeGotTprelLo12
+    )
+}
+
+/// `R_X86_64_PLT32`: a branch's PC-relative operand.
+const R_X86_64_PLT32: u64 = 4;
+
+/// Whether `rel` is the operand of an x86-64 `call`, `jmp` or `jcc` with a
+/// 32-bit displacement. GNU as writes those as `R_X86_64_PLT32`, not
+/// `R_X86_64_PC32`: the linker then sends calls to a shared library's
+/// functions through the PLT, which a PIE (the default on most Linux
+/// distributions) needs, and resolves calls to anything else directly.
+fn is_x86_64_branch(art: &Artifact, rel: &obsidian_obj::Reloc) -> bool {
+    if art.target.arch != obsidian_ir::Arch::X86_64
+        || rel.kind != obsidian_obj::RelocKind::PcRel32
+        || rel.section != SectionId::Text
+    {
+        return false;
+    }
+    let at = rel.offset as usize;
+    let byte = |back: usize| at.checked_sub(back).and_then(|i| art.text.get(i)).copied();
+    match (byte(2), byte(1)) {
+        (_, Some(0xE8 | 0xE9)) => true,          // call rel32, jmp rel32
+        (Some(0x0F), Some(0x80..=0x8F)) => true, // jcc rel32
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy)]
