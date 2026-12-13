@@ -161,7 +161,11 @@ fn compile_function_with_info(
             unwind_saved_regs.push((dwarf_reg, -8 - (total_stack_alloc as i32)));
         }
         if ra.frame.sp_sub_bytes > 0 {
-            emit(&mut code, encode::sub64_ri(Gpr::Rsp, ra.frame.sp_sub_bytes as i32));
+            if target.os == ir::Os::Windows && ra.frame.sp_sub_bytes >= WIN_PAGE {
+                emit_windows_stack_probes(&mut code, ra.frame.sp_sub_bytes);
+            } else {
+                emit(&mut code, encode::sub64_ri(Gpr::Rsp, ra.frame.sp_sub_bytes as i32));
+            }
             total_stack_alloc += ra.frame.sp_sub_bytes;
         }
         for (vi, &xmm) in saved_vecs.iter().enumerate() {
@@ -584,6 +588,41 @@ fn emit_x86_nop_pad(code: &mut Vec<u8>, mut len: usize) {
         let chunk = len.min(9);
         code.extend_from_slice(NOPS[chunk]);
         len -= chunk;
+    }
+}
+
+/// Windows commits a thread's stack one page at a time, through a guard page
+/// just below the committed part. A frame of a page or more must touch each
+/// page on the way down, or its first access may skip past the guard page.
+const WIN_PAGE: u32 = 4096;
+
+/// `sub rsp, bytes`, touching every page it crosses (what `__chkstk` does):
+/// a few pages unrolled, more in a loop counted in R11, which the Win64
+/// convention leaves free on entry.
+fn emit_windows_stack_probes(code: &mut Vec<u8>, bytes: u32) {
+    // `test qword ptr [rsp], rsp`: reads the page, writes nothing.
+    const TOUCH: [u8; 4] = [0x48, 0x85, 0x24, 0x24];
+    let pages = bytes / WIN_PAGE;
+    let rest = bytes % WIN_PAGE;
+    if pages <= 4 {
+        for _ in 0..pages {
+            emit(code, encode::sub64_ri(Gpr::Rsp, WIN_PAGE as i32));
+            code.extend_from_slice(&TOUCH);
+        }
+    } else {
+        // mov r11d, pages
+        code.extend_from_slice(&[0x41, 0xBB]);
+        code.extend_from_slice(&pages.to_le_bytes());
+        let top = code.len();
+        emit(code, encode::sub64_ri(Gpr::Rsp, WIN_PAGE as i32));
+        code.extend_from_slice(&TOUCH);
+        // dec r11; jnz top
+        code.extend_from_slice(&[0x49, 0xFF, 0xCB]);
+        let back = top as i64 - (code.len() as i64 + 2);
+        code.extend_from_slice(&[0x75, back as i8 as u8]);
+    }
+    if rest > 0 {
+        emit(code, encode::sub64_ri(Gpr::Rsp, rest as i32));
     }
 }
 

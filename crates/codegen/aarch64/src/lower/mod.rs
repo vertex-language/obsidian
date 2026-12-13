@@ -166,7 +166,11 @@ fn compile_function_with_info(
             }
         }
         if ra.frame.sp_sub_bytes > 0 {
-            emit_sp_adjust(&mut code, true, ra.frame.sp_sub_bytes);
+            if target.os == ir::Os::Windows && ra.frame.sp_sub_bytes >= WIN_PAGE {
+                emit_windows_stack_probes(&mut code, ra.frame.sp_sub_bytes);
+            } else {
+                emit_sp_adjust(&mut code, true, ra.frame.sp_sub_bytes);
+            }
             total_stack_alloc += ra.frame.sp_sub_bytes;
         }
         for (vi, &vreg) in saved_vecs.iter().enumerate() {
@@ -632,4 +636,42 @@ fn compute_loop_headers(func: &ir::Function) -> Vec<bool> {
         }
     }
     headers
+}
+
+/// Windows commits a thread's stack one page at a time, through a guard page
+/// just below the committed part. A frame of a page or more must touch each
+/// page on the way down, or its first access may skip past the guard page.
+const WIN_PAGE: u32 = 4096;
+
+/// `sub sp, sp, bytes`, storing to every page it crosses (what `__chkstk`
+/// does): a few pages unrolled, more in a loop counted in X16, which calls
+/// leave free on entry.
+fn emit_windows_stack_probes(code: &mut Vec<u8>, bytes: u32) {
+    // sub sp, sp, #1, lsl #12
+    const SUB_PAGE: u32 = 0xD140_07FF;
+    // str xzr, [sp]
+    const TOUCH: u32 = 0xF900_03FF;
+    let word = |code: &mut Vec<u8>, w: u32| code.extend_from_slice(&w.to_le_bytes());
+    let pages = bytes / WIN_PAGE;
+    let rest = bytes % WIN_PAGE;
+    if pages <= 4 {
+        for _ in 0..pages {
+            word(code, SUB_PAGE);
+            word(code, TOUCH);
+        }
+    } else {
+        // movz x16, #pages (a frame under 256 MiB)
+        word(code, 0xD280_0010 | ((pages & 0xFFFF) << 5));
+        let top = code.len();
+        word(code, SUB_PAGE);
+        word(code, TOUCH);
+        // subs x16, x16, #1
+        word(code, 0xF100_0610);
+        // b.ne top
+        let back = ((top as i64 - code.len() as i64) / 4) as i32;
+        word(code, 0x5400_0001 | (((back as u32) & 0x7FFFF) << 5));
+    }
+    if rest > 0 {
+        emit_sp_adjust(code, true, rest);
+    }
 }

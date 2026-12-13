@@ -3,7 +3,7 @@ name = "obsidian-sysroot"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Finds the system libraries a link imports from: macOS SDK stubs (.tbd), with a cache of what each exports"
+description = "Finds the system libraries a link imports from: macOS SDK stubs (.tbd), with a cache of what each exports, and Windows DLLs"
 
 [dependencies]
 obsidian-ir.workspace = true

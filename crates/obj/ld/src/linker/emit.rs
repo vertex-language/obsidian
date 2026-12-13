@@ -78,7 +78,9 @@ pub fn link_dynamic_executable_with_rpaths(
     // Verify every referenced external symbol is covered by at least one `DynamicLib`:
     for rel in &merged.relocs {
         let sym = &merged.symbols[rel.sym.index()];
-        if sym.section.is_none() {
+        // On Windows the image writer defines `_tls_index` itself.
+        let linker_defined = merged.target.obj_format == ObjFormat::Coff && sym.name == "_tls_index";
+        if sym.section.is_none() && !linker_defined {
             let covered = libs
                 .iter()
                 .any(|lib| lib.symbols.is_empty() || lib.symbols.iter().any(|s| s == &sym.name));
@@ -138,7 +140,9 @@ pub fn link_shared_library_with_rpaths(
 
     for rel in &merged.relocs {
         let sym = &merged.symbols[rel.sym.index()];
-        if sym.section.is_none() {
+        // On Windows the image writer defines `_tls_index` itself.
+        let linker_defined = merged.target.obj_format == ObjFormat::Coff && sym.name == "_tls_index";
+        if sym.section.is_none() && !linker_defined {
             let covered = libs
                 .iter()
                 .any(|lib| lib.symbols.is_empty() || lib.symbols.iter().any(|s| s == &sym.name));
@@ -205,7 +209,9 @@ pub fn link_pie_executable_with_rpaths(
 
     for rel in &merged.relocs {
         let sym = &merged.symbols[rel.sym.index()];
-        if sym.section.is_none() {
+        // On Windows the image writer defines `_tls_index` itself.
+        let linker_defined = merged.target.obj_format == ObjFormat::Coff && sym.name == "_tls_index";
+        if sym.section.is_none() && !linker_defined {
             let covered = libs
                 .iter()
                 .any(|lib| lib.symbols.is_empty() || lib.symbols.iter().any(|s| s == &sym.name));
