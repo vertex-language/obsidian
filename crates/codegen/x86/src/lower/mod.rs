@@ -26,7 +26,7 @@ use obsidian_isa_x86::{
     regs::{Gpr, SimdReg},
 };
 use obsidian_obj::{CallSiteUnwind, LineRecord, Reloc, RelocKind, SectionId};
-use obsidian_regalloc::{allocate_registers_with_tls, RegAllocResult};
+use obsidian_regalloc::{allocate_registers_with_folds, RegAllocResult};
 
 /// Output of compiling a single [`ir::Function`] to x86-64 machine code.
 #[derive(Clone, Debug)]
@@ -85,7 +85,11 @@ fn compile_function_with_info(
     unwind_resume_sym: Option<ir::Sym>,
     emutls_get_addr_sym: Option<ir::Sym>,
 ) -> CompiledFunction {
-    let ra = allocate_registers_with_tls(target, func, sym_is_tls);
+    // Determine which instructions are folded directly into downstream addressing modes or compares
+    // so we don't emit redundant standalone instructions for them. The allocator needs to know:
+    // a folded `PtrAdd`'s operands are read by the loads and stores it folds into.
+    let folded = compute_folded_nodes(func);
+    let ra = allocate_registers_with_folds(target, func, sym_is_tls, &folded);
     let mut code = Vec::with_capacity(func.insts.len() * 4 + 16);
     let mut relocs = Vec::new();
     let mut block_offsets = vec![0usize; func.blocks.len()];
@@ -98,10 +102,6 @@ fn compile_function_with_info(
     } else {
         (SimdReg::V14, SimdReg::V15)
     };
-
-    // Determine which instructions are folded directly into downstream addressing modes or compares
-    // so we don't emit redundant standalone instructions for them:
-    let folded = compute_folded_nodes(func);
 
     // Collect callee-saved GPRs modified by this function in deterministic order:
     let mut saved_gprs: Vec<Gpr> = Vec::new();

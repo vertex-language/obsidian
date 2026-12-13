@@ -142,6 +142,18 @@ pub fn allocate_registers_with_tls(
     func: &Function,
     sym_is_tls: &[bool],
 ) -> RegAllocResult {
+    allocate_registers_with_folds(target, func, sym_is_tls, &[])
+}
+
+/// [`allocate_registers_with_tls`], for a backend that folds the `PtrAdd`s
+/// marked `true` in `folded` into the loads and stores that use them (see
+/// [`LivenessInfo::compute_with_folds`]).
+pub fn allocate_registers_with_folds(
+    target: Target,
+    func: &Function,
+    sym_is_tls: &[bool],
+    folded: &[bool],
+) -> RegAllocResult {
     let abi = AbiSig::for_function(target, func);
 
     // Extract return-register hints from `abi.returns`:
@@ -155,7 +167,7 @@ pub fn allocate_registers_with_tls(
 
     let tls_is_call = matches!(target.os, Os::MacOs | Os::Ios)
         || target.tls_model == obsidian_ir::TlsModel::Emulated;
-    let liveness = LivenessInfo::compute_with_tls(func, &ret_hints, tls_is_call, sym_is_tls);
+    let liveness = LivenessInfo::compute_with_folds(func, &ret_hints, tls_is_call, sym_is_tls, folded);
     let num_insts = func.insts.len();
     let mut locations = vec![
         ArgLoc::Stack {

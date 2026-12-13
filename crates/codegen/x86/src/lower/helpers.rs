@@ -66,8 +66,12 @@ pub(super) fn compute_folded_nodes(func: &ir::Function) -> Vec<bool> {
         {
             folded[idx] = true;
             // And if `PtrAdd`'s base is a `StackSlot`, count `PtrAdd`'s use of `StackSlot` as a memory use too!
+            // Only then: any other base must be in a register for `resolve_mem_operand`, so a
+            // `PtrAdd` used by folded `PtrAdd`s still has to be computed.
             let base = ir::Value(node.args[0]);
-            mem_or_branch_uses[base.index()] += 1;
+            if func.insts[base.index()].op == ir::Opcode::StackSlot {
+                mem_or_branch_uses[base.index()] += 1;
+            }
         }
     }
 

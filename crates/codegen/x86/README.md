@@ -80,18 +80,18 @@ let compiled = compile_function(ir::Target::x86_64_linux(), &f);
 
 // Both `shl` and `ptr.add` were folded directly into the SIB bytes of the two `mov` loads,
 // and `cmp.sgt` + `select` lowered to `cmp` + `cmovg` + `ret` (18 bytes total):
-//   48 8B 4C F7 10   mov   rcx, [rdi + rsi*8 + 16]
+//   48 8B 54 F7 10   mov   rdx, [rdi + rsi*8 + 16]
 //   48 8B 44 F7 18   mov   rax, [rdi + rsi*8 + 24]
-//   48 39 C1         cmp   rcx, rax
-//   48 0F 4F C1      cmovg rax, rcx
+//   48 39 C2         cmp   rdx, rax
+//   48 0F 4F C2      cmovg rax, rdx
 //   C3               ret
 assert_eq!(
     compiled.code,
     &[
-        0x48, 0x8B, 0x4C, 0xF7, 0x10,
+        0x48, 0x8B, 0x54, 0xF7, 0x10,
         0x48, 0x8B, 0x44, 0xF7, 0x18,
-        0x48, 0x39, 0xC1,
-        0x48, 0x0F, 0x4F, 0xC1,
+        0x48, 0x39, 0xC2,
+        0x48, 0x0F, 0x4F, 0xC2,
         0xC3,
     ]
 );

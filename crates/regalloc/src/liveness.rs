@@ -56,6 +56,20 @@ impl LivenessInfo {
         tls_is_call: bool,
         sym_is_tls: &[bool],
     ) -> Self {
+        Self::compute_with_folds(func, ret_hint_regs, tls_is_call, sym_is_tls, &[])
+    }
+
+    /// [`compute_with_tls`](Self::compute_with_tls), for a backend that folds
+    /// the `PtrAdd`s marked `true` in `folded` into the addressing mode of the
+    /// loads and stores that use them: their operands stay live until those
+    /// accesses, which read them in the `PtrAdd`'s place.
+    pub fn compute_with_folds(
+        func: &Function,
+        ret_hint_regs: &[Option<u8>],
+        tls_is_call: bool,
+        sym_is_tls: &[bool],
+        folded: &[bool],
+    ) -> Self {
         let num_insts = func.insts.len();
         let mut ranges = vec![
             LiveRange {
@@ -141,18 +155,10 @@ impl LivenessInfo {
                         static_slot_bytes += size;
                     }
                     Opcode::Load | Opcode::LoadExt => {
-                        let ptr = Value(node.args[0]);
-                        // Direct loads from a `StackSlot` fold `[SP + slot_off + offset]` directly without a base register.
-                        if func.insts[ptr.index()].op != Opcode::StackSlot {
-                            extend_use(&mut ranges, ptr, point);
-                        }
+                        extend_address_use(func, folded, &mut ranges, Value(node.args[0]), point);
                     }
                     Opcode::Store => {
-                        let ptr = Value(node.args[0]);
-                        // Direct stores to a `StackSlot` fold `[SP + slot_off + offset]` directly without a base register.
-                        if func.insts[ptr.index()].op != Opcode::StackSlot {
-                            extend_use(&mut ranges, ptr, point);
-                        }
+                        extend_address_use(func, folded, &mut ranges, Value(node.args[0]), point);
                         if !node.has_inline_imm1() {
                             extend_use(&mut ranges, Value(node.args[1]), point);
                         }
@@ -361,6 +367,36 @@ impl LivenessInfo {
 }
 
 #[inline]
+/// A load or store at `point` reads its pointer `ptr`, or what the backend
+/// folds into the access's addressing mode in its place:
+/// - a `StackSlot` becomes `[SP + slot_off + offset]`, and reads no register;
+/// - a `PtrAdd` marked in `folded` becomes `[base + index * scale + disp]`:
+///   its base and index (or, for an index `shl` by 1..=3, the value shifted)
+///   are read here, at the access, not at the `PtrAdd`, and must keep their
+///   registers until then.
+fn extend_address_use(func: &Function, folded: &[bool], ranges: &mut [LiveRange], ptr: Value, point: u32) {
+    let node = func.insts[ptr.index()];
+    if node.op == Opcode::StackSlot {
+        return;
+    }
+    extend_use(ranges, ptr, point);
+    if node.op != Opcode::PtrAdd || !folded.get(ptr.index()).copied().unwrap_or(false) {
+        return;
+    }
+    let base = Value(node.args[0]);
+    if func.insts[base.index()].op != Opcode::StackSlot {
+        extend_use(ranges, base, point);
+    }
+    if !node.has_inline_imm1() {
+        let index = Value(node.args[1]);
+        extend_use(ranges, index, point);
+        let index_node = func.insts[index.index()];
+        if index_node.op == Opcode::Shl && index_node.has_inline_imm1() {
+            extend_use(ranges, Value(index_node.args[0]), point);
+        }
+    }
+}
+
 fn extend_use(ranges: &mut [LiveRange], val: Value, point: u32) {
     if let Some(r) = ranges.get_mut(val.index()) {
         if r.last_use_point < point {

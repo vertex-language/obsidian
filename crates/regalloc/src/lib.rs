@@ -7,7 +7,7 @@ pub mod liveness;
 pub mod scan;
 
 pub use crate::liveness::{LiveRange, LivenessInfo};
-pub use crate::scan::{allocate_registers, allocate_registers_with_tls, RegAllocResult};
+pub use crate::scan::{allocate_registers, allocate_registers_with_folds, allocate_registers_with_tls, RegAllocResult};
 
 #[cfg(test)]
 mod tests {
