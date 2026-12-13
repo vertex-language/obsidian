@@ -376,7 +376,7 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
                 emit_materialize_const(code, Gpr::R10, func.const_bits(amt_val).unwrap_or(0) as i64);
                 Gpr::R10
             } else if let Some(sp_off) = ra.spill_sp_offset(amt_val) {
-                emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 24)));
+                emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, 24)));
                 Gpr::R10
             } else {
                 emit_materialize_const(code, Gpr::R10, 0);
@@ -460,6 +460,74 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
             emit(code, encode::mov64_rr(Gpr::Rcx, Gpr::R11));
             if dst != Gpr::R10 {
                 emit(code, encode::mov64_rr(dst, Gpr::R10));
+            }
+            commit_dst_gpr(code, ra, inst_val, dst);
+        }
+
+        ir::Opcode::Clz if !target.has_feature(ir::X86Features::LZCNT) => {
+            // Without LZCNT: `bits - 1 - bsr(x)`, with bsr(0) taken as -1.
+            let dst = dst_gpr(ra, inst_val, Gpr::R10);
+            let src = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R10);
+            let bits = zero_extend_to_r10(code, src, node.ty);
+            emit(code, encode::bsr64_rr(Gpr::R11, Gpr::R10));
+            emit(code, encode::mov64_ri32(Gpr::R10, -1)); // leaves the flags alone
+            emit(code, encode::cmovcc64_rr(CondCode::E, Gpr::R11, Gpr::R10));
+            emit(code, encode::mov32_ri(dst, bits - 1));
+            emit(code, encode::sub64_rr(dst, Gpr::R11));
+            commit_dst_gpr(code, ra, inst_val, dst);
+        }
+
+        ir::Opcode::Ctz if !target.has_feature(ir::X86Features::BMI1) => {
+            // Without TZCNT: `bsf(x)`, with bsf(0) taken as the width.
+            let dst = dst_gpr(ra, inst_val, Gpr::R10);
+            let src = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R10);
+            let bits = zero_extend_to_r10(code, src, node.ty);
+            emit(code, encode::bsf64_rr(Gpr::R11, Gpr::R10));
+            emit(code, encode::mov32_ri(Gpr::R10, bits)); // leaves the flags alone
+            emit(code, encode::cmovcc64_rr(CondCode::E, Gpr::R11, Gpr::R10));
+            emit(code, encode::mov64_rr(dst, Gpr::R11));
+            commit_dst_gpr(code, ra, inst_val, dst);
+        }
+
+        ir::Opcode::Popcnt if !target.has_feature(ir::X86Features::POPCNT) => {
+            // Without POPCNT: the SWAR bit count on the zero-extended value. It needs a third
+            // register for the 64-bit masks: `dst` if that isn't R10, else RCX saved around it.
+            let dst = dst_gpr(ra, inst_val, Gpr::R10);
+            let src = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R10);
+            zero_extend_to_r10(code, src, node.ty);
+            let k = if dst != Gpr::R10 { dst } else { Gpr::Rcx };
+            if k == Gpr::Rcx {
+                emit(code, encode::push64_r(Gpr::Rcx));
+            }
+            let (x, t) = (Gpr::R10, Gpr::R11);
+            // x -= (x >> 1) & 0x55..
+            emit(code, encode::movabs64_ri64(k, 0x5555_5555_5555_5555));
+            emit(code, encode::mov64_rr(t, x));
+            emit(code, encode::shr64_ri(t, 1));
+            emit(code, encode::and64_rr(t, k));
+            emit(code, encode::sub64_rr(x, t));
+            // x = (x & 0x33..) + ((x >> 2) & 0x33..)
+            emit(code, encode::movabs64_ri64(k, 0x3333_3333_3333_3333));
+            emit(code, encode::mov64_rr(t, x));
+            emit(code, encode::and64_rr(t, k));
+            emit(code, encode::shr64_ri(x, 2));
+            emit(code, encode::and64_rr(x, k));
+            emit(code, encode::add64_rr(x, t));
+            // x = (x + (x >> 4)) & 0x0f..
+            emit(code, encode::mov64_rr(t, x));
+            emit(code, encode::shr64_ri(t, 4));
+            emit(code, encode::add64_rr(x, t));
+            emit(code, encode::movabs64_ri64(k, 0x0F0F_0F0F_0F0F_0F0F));
+            emit(code, encode::and64_rr(x, k));
+            // The byte sums add up in the top byte: (x * 0x01..) >> 56
+            emit(code, encode::movabs64_ri64(k, 0x0101_0101_0101_0101));
+            emit(code, encode::imul64_rr(x, k));
+            emit(code, encode::shr64_ri(x, 56));
+            if k == Gpr::Rcx {
+                emit(code, encode::pop64_r(Gpr::Rcx));
+            }
+            if dst != x {
+                emit(code, encode::mov64_rr(dst, x));
             }
             commit_dst_gpr(code, ra, inst_val, dst);
         }
@@ -710,5 +778,34 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
         }
 
         _ => unreachable!("unexpected opcode in lower_bitops"),
+    }
+}
+
+/// Copies `src` into R10, zero-extended from `ty` to 64 bits, and returns `ty`'s width.
+fn zero_extend_to_r10(code: &mut Vec<u8>, src: Gpr, ty: ir::Type) -> i32 {
+    match ty {
+        ir::Type::I1 => {
+            emit(code, encode::movzx32_r8(Gpr::R10, src));
+            emit(code, encode::and64_ri(Gpr::R10, 1));
+            1
+        }
+        ir::Type::I8 => {
+            emit(code, encode::movzx32_r8(Gpr::R10, src));
+            8
+        }
+        ir::Type::I16 => {
+            emit(code, encode::movzx32_r16(Gpr::R10, src));
+            16
+        }
+        ir::Type::I32 => {
+            emit(code, encode::mov32_rr(Gpr::R10, src));
+            32
+        }
+        _ => {
+            if src != Gpr::R10 {
+                emit(code, encode::mov64_rr(Gpr::R10, src));
+            }
+            64
+        }
     }
 }

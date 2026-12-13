@@ -35,6 +35,7 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     let sh_name_tbss = push_cstr(&mut shstrtab, ".tbss");
     let sh_name_rela_tdata = push_cstr(&mut shstrtab, ".rela.tdata");
     let sh_name_eh_frame = push_cstr(&mut shstrtab, ".eh_frame");
+    let sh_name_rela_eh_frame = push_cstr(&mut shstrtab, ".rela.eh_frame");
     let sh_name_debug_line = push_cstr(&mut shstrtab, ".debug_line");
     let sh_name_debug_info = push_cstr(&mut shstrtab, ".debug_info");
     let sh_name_debug_abbrev = push_cstr(&mut shstrtab, ".debug_abbrev");
@@ -85,8 +86,15 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     if has_rela_tdata && has_tdata {
         next_shndx += 1;
     }
+    // Each FDE's `pc_begin` is relocated against `.text` (`obsidian_dwarf::emit_eh_frame`
+    // writes the function's offset there; it becomes the addend).
+    let (eh_frame, rela_eh_frame) = relocate_eh_frame(art, is_be);
+    let shndx_eh_frame = next_shndx;
     if has_eh_frame {
         next_shndx += 1;
+        if !rela_eh_frame.buf.is_empty() {
+            next_shndx += 1;
+        }
     }
     if has_debug_line {
         next_shndx += 1;
@@ -131,7 +139,7 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     // Pass 1: Local symbols (`Linkage::Local`)
     for (orig_idx, sym) in art.symbols.iter().enumerate() {
         if sym.linkage == Linkage::Local {
-            let elf_sym_idx = (ordered_syms.len() + 1) as u32; // +1 for NULL symbol [0]
+            let elf_sym_idx = (ordered_syms.len() + 2) as u32; // after [0] NULL and [1] `.text`
             sym_remap[orig_idx] = elf_sym_idx;
             let name_off = push_cstr(&mut strtab, &sym.name);
             let st_info = (STB_LOCAL << 4) | map_sym_type(sym.kind);
@@ -139,7 +147,7 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
             ordered_syms.push((orig_idx, name_off, st_info, shndx));
         }
     }
-    let first_global_sym_idx = (ordered_syms.len() + 1) as u32;
+    let first_global_sym_idx = (ordered_syms.len() + 2) as u32;
 
     // An undefined thread-local (another object's, such as another codegen
     // unit's) is imported like any symbol, but ELF linkers require it typed
@@ -154,7 +162,7 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     // Pass 2: Global / Weak / Extern symbols (`Linkage::Export` | `Linkage::Weak` | `Linkage::Extern`)
     for (orig_idx, sym) in art.symbols.iter().enumerate() {
         if sym.linkage != Linkage::Local {
-            let elf_sym_idx = (ordered_syms.len() + 1) as u32;
+            let elf_sym_idx = (ordered_syms.len() + 2) as u32;
             sym_remap[orig_idx] = elf_sym_idx;
             let name_off = push_cstr(&mut strtab, &sym.name);
             let bind = if sym.linkage == Linkage::Weak { 2u8 } else { STB_GLOBAL }; // STB_WEAK = 2
@@ -166,11 +174,19 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     }
 
     // 3. Serialize `.symtab` (`24 bytes` per Elf64_Sym):
-    let mut symtab_buf = EndianBuf::new((ordered_syms.len() + 1) * 24, is_be);
+    let mut symtab_buf = EndianBuf::new((ordered_syms.len() + 2) * 24, is_be);
     // Symbol [0]: STN_UNDEF (24 zero bytes)
     for _ in 0..24 {
         symtab_buf.push_u8(0);
     }
+    // Symbol [1]: the `.text` section symbol (`STB_LOCAL`, `STT_SECTION`), what `.rela.eh_frame`
+    // refers to:
+    symtab_buf.push_u32(0);
+    symtab_buf.push_u8((STB_LOCAL << 4) | STT_SECTION);
+    symtab_buf.push_u8(STV_DEFAULT);
+    symtab_buf.push_u16(1);
+    symtab_buf.push_u64(0);
+    symtab_buf.push_u64(0);
     for &(orig_idx, name_off, st_info, shndx) in &ordered_syms {
         let sym = &art.symbols[orig_idx];
         let st_other = match sym.visibility {
@@ -266,7 +282,12 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
     out.align_to(8);
     let off_eh_frame = out.buf.len() as u64;
     if has_eh_frame {
-        out.push_bytes(&art.eh_frame);
+        out.push_bytes(&eh_frame);
+    }
+    out.align_to(8);
+    let off_rela_eh_frame = out.buf.len() as u64;
+    if has_eh_frame {
+        out.push_bytes(&rela_eh_frame.buf);
     }
 
     let off_debug_line = out.buf.len() as u64;
@@ -357,8 +378,12 @@ pub fn emit_relocatable_elf(art: &Artifact) -> Vec<u8> {
         shnum += 1;
     }
     if has_eh_frame {
-        write_shdr64(&mut out, sh_name_eh_frame, SHT_PROGBITS, SHF_ALLOC, 0, off_eh_frame, art.eh_frame.len() as u64, 0, 0, 8, 0);
+        write_shdr64(&mut out, sh_name_eh_frame, SHT_PROGBITS, SHF_ALLOC, 0, off_eh_frame, eh_frame.len() as u64, 0, 0, 8, 0);
         shnum += 1;
+        if !rela_eh_frame.buf.is_empty() {
+            write_shdr64(&mut out, sh_name_rela_eh_frame, SHT_RELA, SHF_INFO_LINK, 0, off_rela_eh_frame, rela_eh_frame.buf.len() as u64, 6, shndx_eh_frame as u32, 8, 24);
+            shnum += 1;
+        }
     }
     if has_debug_line {
         write_shdr64(&mut out, sh_name_debug_line, SHT_PROGBITS, 0, 0, off_debug_line, art.debug_line.len() as u64, 0, 0, 1, 0);
@@ -557,6 +582,7 @@ pub fn read_relocatable_elf(bytes: &[u8]) -> Option<Artifact> {
     let mut sec_map: Vec<Option<MappedElfSec>> = vec![None; shnum];
     let mut symtab_shndx: Option<usize> = None;
     let mut rela_shndxs: Vec<usize> = Vec::new();
+    let mut eh_frame_shndx: Option<usize> = None;
 
     for i in 1..shnum {
         let sh = shoff + i * shentsize;
@@ -607,6 +633,7 @@ pub fn read_relocatable_elf(bytes: &[u8]) -> Option<Artifact> {
                     }
                     ".eh_frame" => {
                         art.eh_frame = data.to_vec();
+                        eh_frame_shndx = Some(i);
                     }
                     ".debug_line" => {
                         art.debug_line = data.to_vec();
@@ -756,6 +783,18 @@ pub fn read_relocatable_elf(bytes: &[u8]) -> Option<Artifact> {
         let r_off = rd_u64(r_sh + 24)? as usize;
         let r_size = rd_u64(r_sh + 32)? as usize;
         let target_shndx = rd_u32(r_sh + 44)? as usize;
+        if Some(target_shndx) == eh_frame_shndx {
+            // Each FDE's `pc_begin` goes back to its function's `.text` offset, the addend.
+            for ri in 0..r_size / 24 {
+                let entry = r_off + ri * 24;
+                let at = rd_u64(entry)? as usize;
+                let addend = rd_u64(entry + 16)? as i64 as i32;
+                if let Some(field) = art.eh_frame.get_mut(at..at + 4) {
+                    field.copy_from_slice(&addend.to_le_bytes());
+                }
+            }
+            continue;
+        }
         let Some(target_sec) = sec_map.get(target_shndx).copied().flatten() else {
             continue;
         };
@@ -802,3 +841,33 @@ pub fn read_relocatable_elf(bytes: &[u8]) -> Option<Artifact> {
     Some(art)
 }
 
+
+/// `art.eh_frame` with each FDE's `pc_begin` zeroed, and the `.rela.eh_frame` entries that put
+/// them back: a PC-relative 32-bit relocation against the `.text` section symbol (`[1]`) with
+/// the function's offset as the addend. (`emit_eh_frame` writes `pc_begin` little-endian.)
+fn relocate_eh_frame(art: &Artifact, is_be: bool) -> (Vec<u8>, EndianBuf) {
+    let mut eh_frame = art.eh_frame.clone();
+    let mut rela = EndianBuf::new(0, is_be);
+    let r_type = elf_reloc_type(art.target.arch, obsidian_obj::RelocKind::PcRel32) as u64;
+    if r_type == 0 {
+        return (eh_frame, rela);
+    }
+    let mut at = 0usize;
+    while at + 12 <= eh_frame.len() {
+        let len = u32::from_le_bytes(eh_frame[at..at + 4].try_into().unwrap()) as usize;
+        if len == 0 || len == 0xFFFF_FFFF {
+            break;
+        }
+        let cie_pointer = u32::from_le_bytes(eh_frame[at + 4..at + 8].try_into().unwrap());
+        if cie_pointer != 0 {
+            let field = at + 8;
+            let func = i32::from_le_bytes(eh_frame[field..field + 4].try_into().unwrap());
+            eh_frame[field..field + 4].copy_from_slice(&[0; 4]);
+            rela.push_u64(field as u64);
+            rela.push_u64((1u64 << 32) | r_type);
+            rela.push_u64(func as i64 as u64);
+        }
+        at += 4 + len;
+    }
+    (eh_frame, rela)
+}

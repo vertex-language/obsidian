@@ -340,7 +340,7 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
                 emit_materialize_const(code, Gpr::X16, func.const_bits(amt_val).unwrap_or(0));
                 Gpr::X16
             } else if let Some(sp_off) = ra.spill_sp_offset(amt_val) {
-                emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + 32, ir::Type::I64, None);
+                emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, 32), ir::Type::I64, None);
                 Gpr::X16
             } else {
                 emit_materialize_const(code, Gpr::X16, 0);

@@ -50,7 +50,7 @@ pub(in crate::lower) fn lower_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
                 let slot_off = ra.stack_slot_sp_offset(inst_val).unwrap_or(0);
                 emit(
                     code,
-                    encode::lea64(dst, MemoryOperand::base_disp(Gpr::Rsp, slot_off)),
+                    encode::lea64(dst, frame_mem(ra, slot_off, 0)),
                 );
             }
         }
@@ -82,7 +82,7 @@ pub(in crate::lower) fn lower_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
             // Return address sits at `[RSP + sp_sub + saved_bytes]` (caller's `CALL` push):
             let ret_off = (ra.frame.sp_sub_bytes as i32)
                 + (ra.frame.callee_saved_count as i32) * 8;
-            emit(code, encode::mov64_rm(dst, MemoryOperand::base_disp(Gpr::Rsp, ret_off)));
+            emit(code, encode::mov64_rm(dst, frame_mem(ra, ret_off, 0)));
             commit_dst_gpr(code, ra, inst_val, dst);
         }
 
@@ -183,12 +183,18 @@ pub(in crate::lower) fn lower_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
             if bytes_r != Gpr::R10 {
                 emit(code, encode::mov64_rr(Gpr::R10, bytes_r));
             }
+            // The block goes just below the current RSP, rounded down to `align`; RSP then moves
+            // below it, leaving the outgoing call-argument area at the bottom of the stack so that
+            // later calls don't write over the block. Frame slots are RBP-relative in this function.
+            let outgoing = if ra.frame.uses_red_zone { 0 } else { ra.frame.locals_offset as i32 };
             emit_materialize_const(code, Gpr::R11, align - 1);
             emit(code, encode::add64_rr(Gpr::R10, Gpr::R11));
-            emit(code, encode::not64_r(Gpr::R11));
-            emit(code, encode::and64_rr(Gpr::R10, Gpr::R11));
-            emit(code, encode::sub64_rr(Gpr::Rsp, Gpr::R10));
-            emit(code, encode::mov64_rr(dst, Gpr::Rsp));
+            emit(code, encode::mov64_rr(Gpr::R11, Gpr::Rsp));
+            emit(code, encode::sub64_rr(Gpr::R11, Gpr::R10));
+            emit_materialize_const(code, Gpr::R10, -align);
+            emit(code, encode::and64_rr(Gpr::R11, Gpr::R10));
+            emit(code, encode::lea64(Gpr::Rsp, MemoryOperand::base_disp(Gpr::R11, -outgoing)));
+            emit(code, encode::mov64_rr(dst, Gpr::R11));
             commit_dst_gpr(code, ra, inst_val, dst);
         }
 

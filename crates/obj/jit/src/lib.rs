@@ -23,6 +23,10 @@ pub enum JitError {
     RelocationOverflow { symbol: String, kind: RelocKind },
     /// Operating system failed to allocate or protect JIT memory pages.
     MemoryAllocationFailed,
+    /// The artifact uses native thread-local storage (a `.tdata`/`.tbss` symbol or a TLS
+    /// relocation), which needs a loader's TLS block. Compile for the JIT with
+    /// `TlsModel::Emulated`; the JIT provides `__emutls_get_address`.
+    NativeTls(String),
 }
 
 impl fmt::Display for JitError {
@@ -36,6 +40,10 @@ impl fmt::Display for JitError {
                 write!(f, "relocation overflow ({kind:?}) targeting `{symbol}`")
             }
             Self::MemoryAllocationFailed => write!(f, "OS failed to allocate/protect JIT memory"),
+            Self::NativeTls(s) => write!(
+                f,
+                "thread-local `{s}` uses native TLS, which the JIT can't load; compile with emulated TLS (`tls=emulated`)"
+            ),
         }
     }
 }
@@ -84,6 +92,15 @@ impl JitModule {
             });
         }
 
+        // Native TLS needs a loader-built TLS block and thread pointer offsets; refuse it
+        // rather than run code that would read through a bogus thread pointer offset.
+        for rel in &artifact.relocs {
+            let sym_rec = &artifact.symbols[rel.sym.index()];
+            if is_native_tls_reloc(rel.kind) || sym_rec.section.is_some_and(|s| s.is_tls()) {
+                return Err(JitError::NativeTls(sym_rec.name.clone()));
+            }
+        }
+
         // 1. Resolve all external symbols referenced by relocations and plan trampolines / GOT entries:
         let mut ext_addrs: Vec<Option<u64>> = vec![None; artifact.symbols.len()];
         let mut need_trampoline = vec![false; artifact.symbols.len()];
@@ -104,6 +121,7 @@ impl JitModule {
             if sym_rec.section.is_none() || sym_rec.kind == SymbolKind::Extern {
                 if ext_addrs[sym_idx].is_none() {
                     let addr = resolver(&sym_rec.name)
+                        .or_else(|| builtin_symbol(&sym_rec.name))
                         .ok_or_else(|| JitError::UnresolvedSymbol(sym_rec.name.clone()))?;
                     ext_addrs[sym_idx] = Some(addr as usize as u64);
                 }
@@ -625,5 +643,94 @@ unsafe fn free_jit_regions(
         if !code_ptr.is_null() {
             VirtualFree(code_ptr, 0, MEM_RELEASE);
         }
+    }
+}
+
+/// Whether `kind` is a relocation only a loader with a TLS block can honor.
+const fn is_native_tls_reloc(kind: RelocKind) -> bool {
+    matches!(
+        kind,
+        RelocKind::X86TlvPcRel32
+            | RelocKind::X86GotTpoff32
+            | RelocKind::AArch64TlvpPage21
+            | RelocKind::AArch64TlvpPageOff12Ldr64
+            | RelocKind::AArch64TlsIeGotTprelPage21
+            | RelocKind::AArch64TlsIeGotTprelLo12
+    )
+}
+
+/// Runtime functions the JIT supplies itself when the resolver has none.
+fn builtin_symbol(name: &str) -> Option<*const u8> {
+    match name {
+        "__emutls_get_address" => Some(emutls::get_address as *const u8),
+        _ => None,
+    }
+}
+
+/// Emulated thread-locals for JIT code: `__emutls_get_address`, as libgcc and compiler-rt
+/// define it. Each variable has a control block `{ size, align, index, template }`; the first
+/// call from any thread gives the variable an index (never reused), and each thread keeps one
+/// block per index, allocated on first use and initialized from the template (or zeroed).
+mod emutls {
+    use std::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[repr(C)]
+    pub(super) struct Control {
+        size: usize,
+        align: usize,
+        index: AtomicUsize,
+        template: *const u8,
+    }
+
+    static NEXT_INDEX: AtomicUsize = AtomicUsize::new(1);
+
+    /// This thread's blocks, by index - 1; freed when the thread exits.
+    struct Blocks(Vec<Option<(*mut u8, Layout)>>);
+
+    impl Drop for Blocks {
+        fn drop(&mut self) {
+            for &(ptr, layout) in self.0.iter().flatten() {
+                unsafe { dealloc(ptr, layout) };
+            }
+        }
+    }
+
+    thread_local! {
+        static BLOCKS: RefCell<Blocks> = const { RefCell::new(Blocks(Vec::new())) };
+    }
+
+    pub(super) unsafe extern "C" fn get_address(control: *mut Control) -> *mut u8 {
+        let control = unsafe { &*control };
+        let mut index = control.index.load(Ordering::Acquire);
+        if index == 0 {
+            let fresh = NEXT_INDEX.fetch_add(1, Ordering::Relaxed);
+            index = match control.index.compare_exchange(0, fresh, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => fresh,
+                Err(winner) => winner,
+            };
+        }
+        BLOCKS.with(|blocks| {
+            let mut blocks = blocks.borrow_mut();
+            if blocks.0.len() < index {
+                blocks.0.resize(index, None);
+            }
+            let slot = &mut blocks.0[index - 1];
+            if let Some((ptr, _)) = *slot {
+                return ptr;
+            }
+            let align = control.align.max(1).next_power_of_two();
+            let layout = Layout::from_size_align(control.size.max(1), align).unwrap_or_else(|_| Layout::new::<u64>());
+            let ptr = unsafe { alloc_zeroed(layout) };
+            if ptr.is_null() {
+                handle_alloc_error(layout);
+            }
+            if !control.template.is_null() {
+                unsafe { std::ptr::copy_nonoverlapping(control.template, ptr, control.size) };
+            }
+            *slot = Some((ptr, layout));
+            ptr
+        })
     }
 }

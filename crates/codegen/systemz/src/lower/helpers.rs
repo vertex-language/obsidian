@@ -1,6 +1,7 @@
 //! IBM z/Architecture register/addressing helpers, constant materialization, and block-param moves.
 
 use super::*;
+use obsidian_abi::RegBank;
 
 pub(super) fn emit(code: &mut Vec<u8>, inst: EncodedInst) {
     code.extend_from_slice(inst.as_slice());
@@ -135,10 +136,24 @@ pub(super) fn emit_block_param_moves(
         if ra.loc(s) == ra.loc(d) {
             continue;
         }
+        // Only GPRs (and GPR pairs) are moved here: this backend has no float or vector
+        // lowering, and a vector register number read as a GPR could alias the scratch register.
         match (ra.loc(s), ra.loc(d)) {
-            (ArgLoc::Reg { hw_reg: sr, .. }, ArgLoc::Reg { hw_reg: dr, .. }) => {
+            (
+                ArgLoc::Reg { bank: RegBank::Gpr, hw_reg: sr },
+                ArgLoc::Reg { bank: RegBank::Gpr, hw_reg: dr },
+            ) => {
                 reg_moves.push((gpr_from_id(sr), gpr_from_id(dr)));
             }
+            (
+                ArgLoc::RegPair { bank: RegBank::Gpr, lo_reg: sl, hi_reg: sh },
+                ArgLoc::RegPair { bank: RegBank::Gpr, lo_reg: dl, hi_reg: dh },
+            ) => {
+                reg_moves.push((gpr_from_id(sl), gpr_from_id(dl)));
+                reg_moves.push((gpr_from_id(sh), gpr_from_id(dh)));
+            }
+            (ArgLoc::Reg { bank, .. } | ArgLoc::RegPair { bank, .. }, _) if bank != RegBank::Gpr => {}
+            (_, ArgLoc::Reg { bank, .. } | ArgLoc::RegPair { bank, .. }) if bank != RegBank::Gpr => {}
             (_, ArgLoc::Stack { .. }) => {
                 spill_writes.push((s, d));
             }
@@ -154,6 +169,10 @@ pub(super) fn emit_block_param_moves(
         store_gpr(code, ra, d, r, frame_base_off);
     }
 
+    // Sequentialize the parallel moves: emit any move whose destination no other move still
+    // reads; when only cycles are left, park one source in SCRATCH0 (reserved, so never a move's
+    // source or destination) and redirect its readers there.
+    reg_moves.retain(|&(src, dst)| src != dst);
     while !reg_moves.is_empty() {
         if let Some(pos) = reg_moves
             .iter()
@@ -173,6 +192,7 @@ pub(super) fn emit_block_param_moves(
                 }
             }
         }
+        reg_moves.retain(|&(src, dst)| src != dst);
     }
 
     for (s, dst) in spill_loads {

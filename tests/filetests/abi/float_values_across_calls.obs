@@ -20,8 +20,8 @@ entry:
     %v5 = f64.bitcast %v1
     %v6 = f64.bitcast %v2
     %v7 = f64.bitcast %v3
-    %v8 = call @fp_clobber(%v4, %v5)
-    %v9 = call @fp_clobber(%v6, %v7)
+    %v8 = call @fp_clobber(%v4, %v5) -> f64
+    %v9 = call @fp_clobber(%v6, %v7) -> f64
     %v10 = f64.add %v4, %v5
     %v11 = f64.add %v6, %v7
     %v12 = f64.add %v10, %v11

@@ -12,7 +12,7 @@ entry:
     i32.store %v2, %v1, offset=4
     %v5 = ptr.add %v2, 4
     %v6 = i64.const 8
-    mem.copy %v5, %v2, %v6
+    mem.move %v5, %v2, %v6
     %v8 = i32.load %v2, offset=4
     %v9 = i32.load %v2, offset=8
     %v10 = i32.const 100
@@ -25,7 +25,7 @@ export fn @sroa_fill_5a() -> i64 {
 entry:
     %v0 = stack.slot size=16, align=8
     %v1 = i8.const 90
-    mem.fill %v0, %v1, %v16
+    mem.fill %v0, %v1, 16
     %v3 = i32.load %v0
     %v4 = i64.ext.u %v3
     %v5 = i64.load %v0, offset=8

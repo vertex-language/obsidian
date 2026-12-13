@@ -35,6 +35,6 @@ entry:
     i64.store %v1, %v14, offset=48
     %v16 = i64.const 123
     i64.store %v1, %v16, offset=56
-    %v18 = call @max_pair_at(%v1, %v0)
+    %v18 = call @max_pair_at(%v1, %v0) -> i64
     ret %v18
 }

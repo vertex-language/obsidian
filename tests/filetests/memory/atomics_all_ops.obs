@@ -40,7 +40,7 @@ entry:
     %v0 = stack.slot size=8, align=8
     %v1 = i64.const 100
     i64.store %v0, %v1
-    %v3 = call @rmw_ops_on(%v0)
+    %v3 = call @rmw_ops_on(%v0) -> i64
     %v4 = i64.load %v0
     %v5 = i64.const 10000
     %v6 = i64.mul %v3, %v5

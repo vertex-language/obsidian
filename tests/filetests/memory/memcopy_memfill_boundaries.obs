@@ -32,13 +32,13 @@ entry:
 
 export fn @fill_128(%v0: ptr, %v1: i8) {
 entry:
-    mem.fill %v0, %v1, %v128
+    mem.fill %v0, %v1, 128
     ret
 }
 
 export fn @fill_129(%v0: ptr, %v1: i8) {
 entry:
-    mem.fill %v0, %v1, %v129
+    mem.fill %v0, %v1, 129
     ret
 }
 

@@ -18,10 +18,7 @@ use crate::node::Sym;
 use crate::target::Target;
 use crate::types::{Linkage, Type};
 
-use self::header::{
-    parse_const_decl, parse_extern_fn, parse_fn_header, parse_global_decl,
-    parse_space_global_decl, parse_tls_decl, FnHeader,
-};
+use self::header::{parse_data_decl, parse_extern_fn, parse_fn_header, DataDecl, FnHeader};
 use self::inst::parse_function_body;
 use self::target::parse_target_line;
 
@@ -88,6 +85,8 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
     // Pass 1: Collect top-level declarations (`const`, `global`, `tls`, `extern fn`) and forward-declare functions
     // so mutual/forward calls and symbol references resolve in Pass 2:
     let mut fn_spans: Vec<(usize, usize, Sym, FnHeader)> = Vec::new();
+    // Pointer relocations in data, resolved once every symbol is declared:
+    let mut pending_relocs: Vec<(Sym, Vec<(u32, String, i64)>, usize)> = Vec::new();
 
     while idx < lines.len() {
         let (ln, line) = lines[idx];
@@ -100,48 +99,37 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
             module.add_global_asm(&s);
             idx += 1;
         } else if let Some(rest) = line.strip_prefix("const ") {
-            let (name, bytes, align, fn_const) = parse_const_decl(ln, rest)?;
-            let sym = module.add_const(&name, &bytes, align);
-            if let Some(fc) = fn_const {
-                if let crate::module::SymKind::Const(ci) = module.symbols[sym.index()].1 {
-                    module.consts[ci].attrs.fn_const = Some(fc);
-                }
+            let d = parse_data_decl(ln, "const", rest)?;
+            if d.array_len.is_none() || d.linkage.is_some() || d.readonly {
+                return Err(ParseError::new(ln, "a const is `const @NAME: [N x i8] = ...`"));
             }
-            sym_map.insert(name, sym);
-            idx += 1;
-        } else if let Some(rest) = line.strip_prefix("global ").filter(|r| r.contains("space(")) {
-            let (name, size, align, space) = parse_space_global_decl(ln, rest)?;
-            let sym = if space == MemSpace::Group {
-                module.add_group_buffer(&name, size, align)
-            } else if space == MemSpace::Private {
-                let s = module.add_global_bytes_with_linkage(&name, &alloc::vec![0u8; size as usize], align, &[], Linkage::Local, false);
-                if let crate::module::SymKind::Global(gi) = module.symbols[s.index()].1 {
-                    module.globals[gi].attrs.space = MemSpace::Private;
-                }
-                s
-            } else {
-                return Err(ParseError::new(ln, format!("globals in space({}) are not supported", space.as_str())));
-            };
-            sym_map.insert(name, sym);
+            let sym = module.add_const(&d.name, &d.init_bytes(), d.align.unwrap_or(1));
+            if let crate::module::SymKind::Const(ci) = module.symbols[sym.index()].1 {
+                d.apply_attrs(&mut module.consts[ci].attrs);
+            }
+            pending_relocs.push((sym, d.relocs.clone(), ln));
+            sym_map.insert(d.name, sym);
             idx += 1;
         } else if let Some(rest) = line.strip_prefix("global ") {
-            let (name, init_i64, align) = parse_global_decl(ln, rest)?;
-            let sym = module.add_global_i64(&name, init_i64, align);
-            sym_map.insert(name, sym);
+            let d = parse_data_decl(ln, "global", rest)?;
+            let sym = add_global(&mut module, ln, &d)?;
+            pending_relocs.push((sym, d.relocs.clone(), ln));
+            sym_map.insert(d.name, sym);
             idx += 1;
         } else if let Some(rest) = line.strip_prefix("tls ") {
-            let (name, init_i32, bytes_opt, align) = parse_tls_decl(ln, rest)?;
-            let sym = if let Some(bytes) = bytes_opt {
-                module.add_tls_bytes_with_linkage(&name, &bytes, align, &[], Linkage::Local)
-            } else {
-                module.add_tls_i32(&name, init_i32, align)
-            };
-            sym_map.insert(name, sym);
+            let d = parse_data_decl(ln, "tls", rest)?;
+            let sym = add_tls(&mut module, ln, &d)?;
+            pending_relocs.push((sym, d.relocs.clone(), ln));
+            sym_map.insert(d.name, sym);
             idx += 1;
         } else if line.starts_with("extern ") && !line.ends_with('{') {
-            let (name, cc, params, returns, is_variadic) = parse_extern_fn(ln, line)?;
-            let sym = module.add_extern_fn(&name, cc, &params, &returns, is_variadic);
-            sym_map.insert(name, sym);
+            let e = parse_extern_fn(ln, line)?;
+            let sym = module.add_extern_fn(&e.name, e.call_conv, &e.params, &e.returns, e.is_variadic);
+            if let crate::module::SymKind::ExternFn(ei) = module.symbols[sym.index()].1 {
+                module.extern_fns[ei].param_attrs = e.param_attrs;
+                module.extern_fns[ei].ret_ext = e.ret_ext;
+            }
+            sym_map.insert(e.name, sym);
             idx += 1;
         } else if line.ends_with('{') {
             let hdr = parse_fn_header(ln, line)?;
@@ -172,6 +160,21 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
         }
     }
 
+    for (data_sym, relocs, ln) in pending_relocs {
+        for (offset, name, addend) in relocs {
+            let target = *sym_map
+                .get(&name)
+                .ok_or_else(|| ParseError::new(ln, format!("undefined symbol `@{name}` in reloc")))?;
+            let r = crate::module::DataReloc { offset, sym: target, addend };
+            match module.symbols[data_sym.index()].1 {
+                crate::module::SymKind::Const(i) => module.consts[i].relocs.push(r),
+                crate::module::SymKind::Global(i) => module.globals[i].relocs.push(r),
+                crate::module::SymKind::Tls(i) => module.tls_vars[i].relocs.push(r),
+                _ => {}
+            }
+        }
+    }
+
     // Pass 2: Parse each function body with full symbol table populated:
     for (body_start, body_end, sym, hdr) in fn_spans {
         let func = parse_function_body(&lines[body_start..body_end], &hdr, &sym_map)?;
@@ -179,6 +182,89 @@ pub fn parse_module(input: &str) -> Result<Module, ParseError> {
     }
 
     Ok(module)
+}
+
+/// `global` declarations: a byte array, a scalar, or GPU memory in a `space(...)`.
+fn add_global(module: &mut Module, ln: usize, d: &DataDecl) -> Result<Sym, ParseError> {
+    let linkage = d.linkage.unwrap_or(Linkage::Export);
+    let sym = match (d.space, d.array_len) {
+        (MemSpace::Group, Some(len)) => module.add_group_buffer(&d.name, len as u32, d.align.unwrap_or(4)),
+        (MemSpace::Private, Some(len)) => module.add_global_bytes_with_linkage(
+            &d.name,
+            &alloc::vec![0u8; len],
+            d.align.unwrap_or(4),
+            &[],
+            d.linkage.unwrap_or(Linkage::Local),
+            false,
+        ),
+        (MemSpace::Generic, Some(_)) => module.add_global_bytes_with_linkage(
+            &d.name,
+            &d.init_bytes(),
+            d.align.unwrap_or(8),
+            &[],
+            linkage,
+            d.readonly,
+        ),
+        (MemSpace::Generic, None) => {
+            let sym = module.add_global_i64(&d.name, d.int_init as i64, d.align.unwrap_or(8));
+            if let crate::module::SymKind::Global(gi) = module.symbols[sym.index()].1 {
+                let g = &mut module.globals[gi];
+                g.ty = d.ty;
+                g.init_bits = d.int_init as u64 & type_mask(d.ty);
+                g.linkage = linkage;
+                g.is_readonly = d.readonly;
+            }
+            sym
+        }
+        (space, _) => {
+            return Err(ParseError::new(ln, format!("globals in space({}) are not supported", space.as_str())));
+        }
+    };
+    if let crate::module::SymKind::Global(gi) = module.symbols[sym.index()].1 {
+        d.apply_attrs(&mut module.globals[gi].attrs);
+    }
+    Ok(sym)
+}
+
+/// `tls` declarations: a byte array, or a scalar (its bytes are the little-endian value).
+fn add_tls(module: &mut Module, ln: usize, d: &DataDecl) -> Result<Sym, ParseError> {
+    if d.space != MemSpace::Generic || d.readonly {
+        return Err(ParseError::new(ln, "a tls variable takes no `space(...)` or `readonly`"));
+    }
+    let linkage = d.linkage.unwrap_or(Linkage::Local);
+    let sym = if d.array_len.is_some() {
+        module.add_tls_bytes_with_linkage(&d.name, &d.init_bytes(), d.align.unwrap_or(4), &[], linkage)
+    } else {
+        let sym = module.add_tls_i32(&d.name, d.int_init as i32, d.align.unwrap_or(4));
+        if let crate::module::SymKind::Tls(ti) = module.symbols[sym.index()].1 {
+            let t = &mut module.tls_vars[ti];
+            let size = scalar_size(d.ty);
+            t.ty = d.ty;
+            t.init_bits = d.int_init as u64 & type_mask(d.ty);
+            t.bytes = (d.int_init as u128).to_le_bytes()[..size.min(16)].to_vec();
+            t.linkage = linkage;
+        }
+        sym
+    };
+    if let crate::module::SymKind::Tls(ti) = module.symbols[sym.index()].1 {
+        d.apply_attrs(&mut module.tls_vars[ti].attrs);
+    }
+    Ok(sym)
+}
+
+/// Bytes of a scalar of `ty` (pointers count as 8).
+fn scalar_size(ty: Type) -> usize {
+    ty.fixed_bits().map_or(8, |b| (usize::from(b) + 7) / 8).max(1)
+}
+
+/// The bits a scalar of `ty` keeps (`init_bits` is stored zero-extended).
+fn type_mask(ty: Type) -> u64 {
+    match scalar_size(ty) {
+        1 => 0xff,
+        2 => 0xffff,
+        4 => 0xffff_ffff,
+        _ => u64::MAX,
+    }
 }
 
 pub(super) fn parse_quoted_string(ln: usize, s: &str) -> Result<String, ParseError> {

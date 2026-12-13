@@ -99,7 +99,7 @@ entry:
     %v12 = i64.const 64
     %v13 = i128.shl %v11, %v12
     %v14 = i128.or %v13, %v10
-    %v15 = call @i128_arith(%v9, %v14)
+    %v15 = call @i128_arith(%v9, %v14) -> i128
     %v16 = i64.trunc %v15
     %v17 = i64.const 64
     %v18 = i128.shr.u %v15, %v17
@@ -119,15 +119,15 @@ entry:
     br_table %v3, default=shr_s, [0: shl, 1: shr_u]
 
 shl:
-    %v12 = call @i128_shl(%v9, %v2)
+    %v12 = call @i128_shl(%v9, %v2) -> i128
     br done(%v12)
 
 shr_u:
-    %v14 = call @i128_shr_u(%v9, %v2)
+    %v14 = call @i128_shr_u(%v9, %v2) -> i128
     br done(%v14)
 
 shr_s:
-    %v16 = call @i128_shr_s(%v9, %v2)
+    %v16 = call @i128_shr_s(%v9, %v2) -> i128
     br done(%v16)
 
 done(%v10: i128):

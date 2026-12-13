@@ -15,7 +15,19 @@ pub fn compute_aarch64(
     compute_aarch64_with_attrs(target, call_conv, params, &[], returns)
 }
 
-/// Computes the AArch64 [`AbiSig`] with optional `byval(size, align)` on-stack aggregate parameters.
+/// Bytes a caller reserves for the copies of `byval` arguments over 16 bytes,
+/// which AArch64 passes as pointers to those copies: each copy rounded up to
+/// 16, laid out in argument order just above the outgoing stack arguments.
+pub fn byval_copy_bytes(param_attrs: &[ParamAttr]) -> u32 {
+    param_attrs
+        .iter()
+        .filter(|a| a.is_byval() && a.byval_size > 16)
+        .map(|a| align_up(a.byval_size, 16))
+        .sum()
+}
+
+/// Computes the AArch64 [`AbiSig`] with optional `byval(size, align)` aggregate parameters:
+/// up to 16 bytes copied into the stack argument area, larger ones passed as a pointer to a copy.
 pub fn compute_aarch64_with_attrs(
     target: Target,
     call_conv: CallConv,
@@ -33,6 +45,20 @@ pub fn compute_aarch64_with_attrs(
 
     for (i, &ty) in params.iter().enumerate() {
         if let Some(attr) = param_attrs.get(i).copied().filter(|a| a.is_byval()) {
+            if attr.byval_size > 16 {
+                // AAPCS64 (and Apple's and Microsoft's arm64 ABIs): a composite over
+                // 16 bytes goes as a pointer to a copy the caller makes (see
+                // [`byval_copy_bytes`]), in the next X register or else on the stack.
+                if gpr_idx < 8 {
+                    param_locs.push(ArgLoc::gpr(gpr_idx));
+                    gpr_idx += 1;
+                } else {
+                    stack_off = align_up(stack_off, 8);
+                    param_locs.push(ArgLoc::Stack { offset: stack_off as i32, size: 8, align: 8 });
+                    stack_off += 8;
+                }
+                continue;
+            }
             let size = ((attr.byval_size + 7) & !7).max(8);
             let align = (attr.byval_align as u32).max(8);
             stack_off = align_up(stack_off, align);

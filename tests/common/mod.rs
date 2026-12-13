@@ -103,8 +103,8 @@ pub fn exec_runner(target: &CpuTarget) -> Option<ExecRunner> {
         return Some(ExecRunner { link, run_prefix: vec![] });
     }
     match target.name {
-        // Rosetta runs x86-64 binaries on Apple Silicon.
-        "x86_64-macos" if host_target().is_some_and(|h| h.name == "aarch64-macos") => {
+        // Rosetta runs x86-64 binaries on Apple Silicon, when it's installed.
+        "x86_64-macos" if host_target().is_some_and(|h| h.name == "aarch64-macos") && rosetta_installed() => {
             on_path("cc").then(|| ExecRunner {
                 link: strings(&["cc", "-arch", "x86_64"]),
                 run_prefix: strings(&["arch", "-x86_64"]),
@@ -115,6 +115,19 @@ pub fn exec_runner(target: &CpuTarget) -> Option<ExecRunner> {
         "systemz-linux" => linux_cross("s390x-linux-gnu", "qemu-s390x"),
         _ => None,
     }
+}
+
+/// Whether `arch -x86_64` can run a program: without Rosetta it fails with
+/// "Bad CPU type in executable" (and exit status 1, which would read as a
+/// wrong result).
+fn rosetta_installed() -> bool {
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| {
+        std::process::Command::new("arch")
+            .args(["-x86_64", "/usr/bin/true"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
 }
 
 fn linux_cross(triple: &str, qemu: &str) -> Option<ExecRunner> {
@@ -296,6 +309,14 @@ pub fn with_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 /// Compiles `module` for its target, with panics as errors.
 pub fn compile(module: &ir::Module) -> Result<obj::Artifact, String> {
     catch(|| obsidian::compile_module_to_artifact(module))
+}
+
+/// Compiles `module` for the JIT: as [`compile`], with emulated thread-locals, since the JIT
+/// has no loader to set up native TLS (it provides `__emutls_get_address` itself).
+pub fn compile_for_jit(module: &ir::Module) -> Result<obj::Artifact, String> {
+    let mut module = module.clone();
+    module.target.tls_model = ir::TlsModel::Emulated;
+    compile(&module)
 }
 
 /// Emits object file bytes for `artifact`, with panics as errors.

@@ -2257,7 +2257,7 @@ entry:
 export fn @fill_const_307(%v0: ptr, %v1: i8) {
 entry:
     %v2 = i8.const 90
-    mem.fill %v0, %v2, %v307
+    mem.fill %v0, %v2, 307
     ret
 }
 
@@ -3891,7 +3891,7 @@ entry:
 
 export fn @fill_dyn_307(%v0: ptr, %v1: i8) {
 entry:
-    mem.fill %v0, %v1, %v307
+    mem.fill %v0, %v1, 307
     ret
 }
 
@@ -5525,7 +5525,7 @@ entry:
 
 export fn @fill_37(%v0: ptr, %v1: i8) {
 entry:
-    mem.fill %v0, %v1, %v37
+    mem.fill %v0, %v1, 37
     ret
 }
 

@@ -1,0 +1,215 @@
+; Saturating add and sub, signed and unsigned, on i8, i16, i32 and i64: in range, and clamped at both ends.
+; Inputs are truncated to the width; results are sign-extended (signed ops) or zero-extended (unsigned ops).
+; run: @add_sat_s_8(5, 7) == 12
+; run: @add_sat_s_8(127, 1) == 127
+; run: @add_sat_s_8(-128, -1) == -128
+; run: @add_sat_s_8(127, -128) == -1
+; run: @add_sat_s_8(-3, 3) == 0
+; run: @add_sat_s_16(5, 7) == 12
+; run: @add_sat_s_16(32767, 1) == 32767
+; run: @add_sat_s_16(-32768, -1) == -32768
+; run: @add_sat_s_16(32767, -32768) == -1
+; run: @add_sat_s_16(-3, 3) == 0
+; run: @add_sat_s_32(5, 7) == 12
+; run: @add_sat_s_32(2147483647, 1) == 2147483647
+; run: @add_sat_s_32(-2147483648, -1) == -2147483648
+; run: @add_sat_s_32(2147483647, -2147483648) == -1
+; run: @add_sat_s_32(-3, 3) == 0
+; run: @add_sat_s_64(5, 7) == 12
+; run: @add_sat_s_64(9223372036854775807, 1) == 9223372036854775807
+; run: @add_sat_s_64(-9223372036854775808, -1) == -9223372036854775808
+; run: @add_sat_s_64(9223372036854775807, -9223372036854775808) == -1
+; run: @add_sat_s_64(-3, 3) == 0
+; run: @add_sat_u_8(5, 7) == 12
+; run: @add_sat_u_8(255, 1) == 255
+; run: @add_sat_u_8(0, 1) == 1
+; run: @add_sat_u_8(255, 255) == 255
+; run: @add_sat_u_8(20, 5) == 25
+; run: @add_sat_u_16(5, 7) == 12
+; run: @add_sat_u_16(65535, 1) == 65535
+; run: @add_sat_u_16(0, 1) == 1
+; run: @add_sat_u_16(65535, 65535) == 65535
+; run: @add_sat_u_16(20, 5) == 25
+; run: @add_sat_u_32(5, 7) == 12
+; run: @add_sat_u_32(4294967295, 1) == 4294967295
+; run: @add_sat_u_32(0, 1) == 1
+; run: @add_sat_u_32(4294967295, 4294967295) == 4294967295
+; run: @add_sat_u_32(20, 5) == 25
+; run: @add_sat_u_64(5, 7) == 12
+; run: @add_sat_u_64(-1, 1) == -1
+; run: @add_sat_u_64(0, 1) == 1
+; run: @add_sat_u_64(-1, -1) == -1
+; run: @add_sat_u_64(20, 5) == 25
+; run: @sub_sat_s_8(5, 7) == -2
+; run: @sub_sat_s_8(127, 1) == 126
+; run: @sub_sat_s_8(-128, -1) == -127
+; run: @sub_sat_s_8(127, -128) == 127
+; run: @sub_sat_s_8(-3, 3) == -6
+; run: @sub_sat_s_16(5, 7) == -2
+; run: @sub_sat_s_16(32767, 1) == 32766
+; run: @sub_sat_s_16(-32768, -1) == -32767
+; run: @sub_sat_s_16(32767, -32768) == 32767
+; run: @sub_sat_s_16(-3, 3) == -6
+; run: @sub_sat_s_32(5, 7) == -2
+; run: @sub_sat_s_32(2147483647, 1) == 2147483646
+; run: @sub_sat_s_32(-2147483648, -1) == -2147483647
+; run: @sub_sat_s_32(2147483647, -2147483648) == 2147483647
+; run: @sub_sat_s_32(-3, 3) == -6
+; run: @sub_sat_s_64(5, 7) == -2
+; run: @sub_sat_s_64(9223372036854775807, 1) == 9223372036854775806
+; run: @sub_sat_s_64(-9223372036854775808, -1) == -9223372036854775807
+; run: @sub_sat_s_64(9223372036854775807, -9223372036854775808) == 9223372036854775807
+; run: @sub_sat_s_64(-3, 3) == -6
+; run: @sub_sat_u_8(5, 7) == 0
+; run: @sub_sat_u_8(255, 1) == 254
+; run: @sub_sat_u_8(0, 1) == 0
+; run: @sub_sat_u_8(255, 255) == 0
+; run: @sub_sat_u_8(20, 5) == 15
+; run: @sub_sat_u_16(5, 7) == 0
+; run: @sub_sat_u_16(65535, 1) == 65534
+; run: @sub_sat_u_16(0, 1) == 0
+; run: @sub_sat_u_16(65535, 65535) == 0
+; run: @sub_sat_u_16(20, 5) == 15
+; run: @sub_sat_u_32(5, 7) == 0
+; run: @sub_sat_u_32(4294967295, 1) == 4294967294
+; run: @sub_sat_u_32(0, 1) == 0
+; run: @sub_sat_u_32(4294967295, 4294967295) == 0
+; run: @sub_sat_u_32(20, 5) == 15
+; run: @sub_sat_u_64(5, 7) == 0
+; run: @sub_sat_u_64(-1, 1) == -2
+; run: @sub_sat_u_64(0, 1) == 0
+; run: @sub_sat_u_64(-1, -1) == 0
+; run: @sub_sat_u_64(20, 5) == 15
+module @saturating_all_widths
+
+export fn @add_sat_s_8(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i8.trunc %v0
+    %v3 = i8.trunc %v1
+    %v4 = i8.add.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @add_sat_s_16(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i16.trunc %v0
+    %v3 = i16.trunc %v1
+    %v4 = i16.add.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @add_sat_s_32(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i32.trunc %v0
+    %v3 = i32.trunc %v1
+    %v4 = i32.add.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @add_sat_s_64(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.add.sat_s %v0, %v1
+    ret %v2
+}
+
+export fn @add_sat_u_8(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i8.trunc %v0
+    %v3 = i8.trunc %v1
+    %v4 = i8.add.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @add_sat_u_16(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i16.trunc %v0
+    %v3 = i16.trunc %v1
+    %v4 = i16.add.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @add_sat_u_32(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i32.trunc %v0
+    %v3 = i32.trunc %v1
+    %v4 = i32.add.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @add_sat_u_64(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.add.sat_u %v0, %v1
+    ret %v2
+}
+
+export fn @sub_sat_s_8(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i8.trunc %v0
+    %v3 = i8.trunc %v1
+    %v4 = i8.sub.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @sub_sat_s_16(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i16.trunc %v0
+    %v3 = i16.trunc %v1
+    %v4 = i16.sub.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @sub_sat_s_32(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i32.trunc %v0
+    %v3 = i32.trunc %v1
+    %v4 = i32.sub.sat_s %v2, %v3
+    %v5 = i64.ext.s %v4
+    ret %v5
+}
+
+export fn @sub_sat_s_64(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.sub.sat_s %v0, %v1
+    ret %v2
+}
+
+export fn @sub_sat_u_8(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i8.trunc %v0
+    %v3 = i8.trunc %v1
+    %v4 = i8.sub.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @sub_sat_u_16(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i16.trunc %v0
+    %v3 = i16.trunc %v1
+    %v4 = i16.sub.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @sub_sat_u_32(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i32.trunc %v0
+    %v3 = i32.trunc %v1
+    %v4 = i32.sub.sat_u %v2, %v3
+    %v5 = i64.ext.u %v4
+    ret %v5
+}
+
+export fn @sub_sat_u_64(%v0: i64, %v1: i64) -> i64 {
+entry:
+    %v2 = i64.sub.sat_u %v0, %v1
+    ret %v2
+}

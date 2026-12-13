@@ -17,6 +17,6 @@ done:
 rec:
     %v6 = i64.add %v0, -1
     %v7 = i64.add %v1, %v0
-    %v8 = call @tco_sum(%v6, %v7)
+    %v8 = call @tco_sum(%v6, %v7) -> i64
     ret %v8
 }

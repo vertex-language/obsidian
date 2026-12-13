@@ -8,7 +8,7 @@
 ; run: @byval_and_hfa(10, 20, 30, 4) == 4609434218613702656
 module @byval_hfa
 
-export fn @consume_vec3_byval(%v0: ptr, %v1: i8) -> i64 {
+export fn @consume_vec3_byval(%v0: ptr byval(24, 8), %v1: i8 sext) -> i64 {
 entry:
     %v2 = i64.load %v0
     %v3 = i64.load %v0, offset=8
@@ -43,7 +43,7 @@ entry:
     i64.store %v4, %v1, offset=8
     i64.store %v4, %v2, offset=16
     %v8 = i8.const -5
-    %v9 = call @consume_vec3_byval(%v4, %v8)
+    %v9 = call @consume_vec3_byval(%v4, %v8) -> i64
     %v10 = i64.load %v4
     %v11 = i64.add %v9, %v10
     %v12 = f64.const 1.5

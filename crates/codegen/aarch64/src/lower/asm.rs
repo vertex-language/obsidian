@@ -413,9 +413,9 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         emit(code, encode::mov64_rr(dst, src_g));
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(val) {
-                    emit_aarch64_load(code, dst, GprOrSp::Sp, sp_off + sp_shift, ir::Type::I64, None);
+                    emit_aarch64_load(code, dst, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::I64, None);
                 } else if let Some(slot_off) = ra.stack_slot_sp_offset(val) {
-                    emit_base_plus_offset(code, dst, GprOrSp::Sp, slot_off + sp_shift);
+                    emit_base_plus_offset(code, dst, frame_reg(ra), frame_off(ra, slot_off, sp_shift));
                 }
             }
             AssignedReg::Vec(dst_v, ty) => {
@@ -486,7 +486,7 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         gpr_moves.push((dst_g, src_g));
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(ov) {
-                    emit_aarch64_store(code, src_g, GprOrSp::Sp, sp_off + sp_shift, ir::Type::I64);
+                    emit_aarch64_store(code, src_g, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::I64);
                 }
             }
             AssignedReg::Vec(src_v, ty) => {
@@ -499,7 +499,7 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         }
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(ov) {
-                    emit_aarch64_fp_store(code, src_v, GprOrSp::Sp, sp_off + sp_shift, ty);
+                    emit_aarch64_fp_store(code, src_v, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ty);
                 }
             }
             AssignedReg::None => {}

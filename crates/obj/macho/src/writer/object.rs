@@ -34,6 +34,9 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
     let has_debug_line = !art.debug_line.is_empty();
     let has_debug_info = !art.debug_info.is_empty();
     let has_debug_abbrev = !art.debug_abbrev.is_empty();
+    // `__eh_frame` has no zero terminator on Mach-O (`ld` reads one as an empty CIE).
+    let eh_frame = strip_eh_frame_terminator(&art.eh_frame);
+    let has_eh_frame = !eh_frame.is_empty();
     let has_tbss = art.tbss_size > 0;
 
     // Assign 1-based Mach-O section indices (file-backed first, zerofill last):
@@ -59,6 +62,9 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
         next_sect += 1;
     }
     if has_debug_abbrev {
+        next_sect += 1;
+    }
+    if has_eh_frame {
         next_sect += 1;
     }
     let mut sect_custom: Vec<u8> = Vec::with_capacity(art.custom_sections.len());
@@ -107,6 +113,10 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
     let debug_abbrev_addr: u64 = cur_addr;
     if has_debug_abbrev {
         cur_addr = align_up_u64(cur_addr + (art.debug_abbrev.len() as u64), 8);
+    }
+    let eh_frame_addr: u64 = cur_addr;
+    if has_eh_frame {
+        cur_addr = align_up_u64(cur_addr + (eh_frame.len() as u64), 8);
     }
     let mut custom_addrs: Vec<u64> = Vec::with_capacity(art.custom_sections.len());
     for csec in &art.custom_sections {
@@ -288,6 +298,15 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
     let off_debug_abbrev = if has_debug_abbrev {
         let off = (header_and_cmds_size + body.len()) as u32;
         body.extend_from_slice(&art.debug_abbrev);
+        align_vec(&mut body, 8);
+        off
+    } else {
+        0
+    };
+
+    let off_eh_frame = if has_eh_frame {
+        let off = (header_and_cmds_size + body.len()) as u32;
+        body.extend_from_slice(&place_eh_frame(eh_frame, text_addr, eh_frame_addr));
         align_vec(&mut body, 8);
         off
     } else {
@@ -561,6 +580,22 @@ pub fn emit_relocatable_macho(art: &Artifact) -> Vec<u8> {
             S_REGULAR | S_ATTR_DEBUG,
         );
     }
+    if has_eh_frame {
+        // `S_COALESCED | S_ATTR_NO_TOC | S_ATTR_STRIP_STATIC_SYMS | S_ATTR_LIVE_SUPPORT`, as
+        // assemblers mark `__eh_frame`.
+        write_sect64(
+            &mut out,
+            "__eh_frame",
+            "__TEXT",
+            eh_frame_addr,
+            eh_frame.len() as u64,
+            off_eh_frame,
+            3,
+            0,
+            0,
+            0x6800_000B,
+        );
+    }
     for (ci, csec) in art.custom_sections.iter().enumerate() {
         let (seg_name, sect_name) = parse_macho_seg_sect(&csec.name, csec.is_exec, csec.is_writable);
         let (reloff_c, nreloc_c) = custom_reloc_info[ci];
@@ -657,5 +692,47 @@ pub(super) fn parse_macho_seg_sect<'a>(name: &'a str, is_exec: bool, is_writable
         ("__DATA", name)
     } else {
         ("__TEXT", name)
+    }
+}
+
+/// `eh_frame` (as `obsidian_dwarf::emit_eh_frame` writes it, each FDE's `pc_begin` holding its
+/// function's offset in `__text`) with every `pc_begin` turned into the PC-relative value it is
+/// in this object, where `__text` is at `text_addr` and `__eh_frame` at `eh_addr`. Section
+/// addresses are fixed in a relocatable Mach-O file, so `ld` reads these without relocations.
+fn place_eh_frame(eh_frame: &[u8], text_addr: u64, eh_addr: u64) -> Vec<u8> {
+    map_fde_pc_begins(eh_frame, |field, func| (text_addr as i64 + func) - (eh_addr as i64 + field as i64))
+}
+
+/// The inverse of [`place_eh_frame`], for reading an object back: each `pc_begin` becomes its
+/// function's offset in `__text` again.
+pub(super) fn unplace_eh_frame(eh_frame: &[u8], text_addr: u64, eh_addr: u64) -> Vec<u8> {
+    map_fde_pc_begins(eh_frame, |field, pc_rel| (eh_addr as i64 + field as i64 + pc_rel) - text_addr as i64)
+}
+
+/// `eh_frame` with each FDE's 4-byte `pc_begin` replaced by `f(its offset in the section, its value)`.
+fn map_fde_pc_begins(eh_frame: &[u8], f: impl Fn(usize, i64) -> i64) -> Vec<u8> {
+    let mut out = eh_frame.to_vec();
+    let mut at = 0usize;
+    while at + 12 <= out.len() {
+        let len = u32::from_le_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+        if len == 0 || len == 0xFFFF_FFFF {
+            break;
+        }
+        let cie_pointer = u32::from_le_bytes(out[at + 4..at + 8].try_into().unwrap());
+        if cie_pointer != 0 {
+            let field = at + 8;
+            let value = i32::from_le_bytes(out[field..field + 4].try_into().unwrap()) as i64;
+            out[field..field + 4].copy_from_slice(&(f(field, value) as i32).to_le_bytes());
+        }
+        at += 4 + len;
+    }
+    out
+}
+
+/// `eh_frame` without the 4-byte zero entry that ends it in ELF.
+fn strip_eh_frame_terminator(eh_frame: &[u8]) -> &[u8] {
+    match eh_frame.len().checked_sub(4) {
+        Some(n) if eh_frame[n..] == [0, 0, 0, 0] => &eh_frame[..n],
+        _ => eh_frame,
     }
 }

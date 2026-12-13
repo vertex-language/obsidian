@@ -555,8 +555,10 @@ fn check_pipeline(
                 }
             };
             if child.is_some() {
-                // In a child process: just the JIT run, its result on stdout.
-                match run_jit(&m, &artifact, runs) {
+                // In a child process: just the JIT run, its result on stdout. The JIT gets its
+                // own build, with emulated thread-locals.
+                let result = common::compile_for_jit(&m).and_then(|jit_artifact| run_jit(&m, &jit_artifact, runs));
+                match result {
                     Ok(()) => println!("{JIT_OK}"),
                     Err(e) => println!("{JIT_ERR}\n{e}"),
                 }

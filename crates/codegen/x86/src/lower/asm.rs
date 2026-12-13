@@ -385,9 +385,9 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         emit(code, encode::mov64_rr(dst, src_g));
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(val) {
-                    emit(code, encode::mov64_rm(dst, MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift)));
+                    emit(code, encode::mov64_rm(dst, frame_mem(ra, sp_off, sp_shift)));
                 } else if let Some(slot_off) = ra.stack_slot_sp_offset(val) {
-                    emit(code, encode::lea64(dst, MemoryOperand::base_disp(Gpr::Rsp, slot_off + sp_shift)));
+                    emit(code, encode::lea64(dst, frame_mem(ra, slot_off, sp_shift)));
                 }
             }
             AssignedReg::Xmm(dst_x, _) => {
@@ -447,7 +447,7 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         gpr_moves.push((dst_g, src_g));
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(ov) {
-                    emit(code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift), src_g));
+                    emit(code, encode::mov64_mr(frame_mem(ra, sp_off, sp_shift), src_g));
                 }
             }
             AssignedReg::Xmm(src_x, ty) => {
@@ -456,7 +456,7 @@ pub(super) fn lower_inline_asm(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir:
                         emit(code, encode::movaps_rr(dst_x, src_x));
                     }
                 } else if let Some(sp_off) = ra.spill_sp_offset(ov) {
-                    let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift);
+                    let mem = frame_mem(ra, sp_off, sp_shift);
                     if ty == ir::Type::F32 {
                         emit(code, encode::movss_mr(mem, src_x));
                     } else {

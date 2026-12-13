@@ -18,7 +18,7 @@ entry:
     i8.store %v0, %v10, offset=3
     %v12 = ptr.add %v0, 2
     %v13 = i64.const 4
-    mem.copy %v12, %v0, %v13
+    mem.move %v12, %v0, %v13
     %v15 = i64.const 0
     %v16 = i64.load.ext_u8 %v0, offset=2
     %v17 = i64.add %v15, %v16
@@ -38,7 +38,7 @@ entry:
     %v0 = stack.slot size=8, align=8
     %v1 = i64.const 0
     i64.store %v0, %v1
-    %v3 = call @fill_then_move(%v0)
+    %v3 = call @fill_then_move(%v0) -> i64
     %v4 = i64.const 0
     %v5 = i64.load.ext_u8 %v0
     %v6 = i64.const 1

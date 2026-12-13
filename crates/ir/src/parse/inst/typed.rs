@@ -214,6 +214,10 @@ pub(super) fn parse_typed_inst(
             let c = resolve_val(ln, parts[2], val_map)?;
             return Ok(alloc::vec![func.ffma(ty, a, b, c)]);
         }
+        "va.arg" => {
+            let ap = resolve_val(ln, parts.first().copied().unwrap_or(""), val_map)?;
+            return Ok(alloc::vec![func.va_arg(ty, ap)]);
+        }
         "select" => {
             let c = resolve_val(ln, parts[0], val_map)?;
             let t = resolve_val(ln, parts[1], val_map)?;

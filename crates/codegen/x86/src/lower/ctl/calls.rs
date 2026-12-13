@@ -581,10 +581,10 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     emit_materialize_const(code, Gpr::R10, func.const_bits(arg_val).unwrap_or(0) as i64);
                     Gpr::R10
                 } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                    emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + pushed)));
+                    emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, pushed)));
                     Gpr::R10
                 } else if let Some(slot_off) = ra.stack_slot_sp_offset(arg_val) {
-                    emit(code, encode::lea64(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, slot_off + pushed)));
+                    emit(code, encode::lea64(Gpr::R10, frame_mem(ra, slot_off, pushed)));
                     Gpr::R10
                 } else {
                     emit_materialize_const(code, Gpr::R10, 0);
@@ -597,7 +597,7 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 let r = if let Some(reg) = ra.loc(callee_val).as_x86_gpr() {
                     reg
                 } else if let Some(sp_off) = ra.spill_sp_offset(callee_val) {
-                    emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + pushed)));
+                    emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, pushed)));
                     Gpr::R10
                 } else {
                     emit_materialize_const(code, Gpr::R10, 0);
@@ -610,7 +610,7 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 let src_x = if let Some(x) = ra.loc(arg_val).as_x86_simd() {
                     x
                 } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                    let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + pushed);
+                    let mem = frame_mem(ra, sp_off, pushed);
                     match ty {
                         ir::Type::F32 => emit(code, encode::movss_rm(fp_scratch0, mem)),
                         ir::Type::V128 => emit(code, encode::movdqu_rm(fp_scratch0, mem)),
@@ -633,7 +633,7 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
 
             if !func.attrs.no_prologue {
                 if has_dyn_alloc {
-                    emit(code, encode::mov64_rr(Gpr::Rsp, Gpr::Rbp));
+                    restore_sp_from_fp(code, ra);
                 }
                 for (vi, &xmm) in saved_vecs.iter().enumerate() {
                     let sp_off =

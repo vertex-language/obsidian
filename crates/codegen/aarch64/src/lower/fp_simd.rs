@@ -253,7 +253,7 @@ pub(super) fn lower_fp_simd(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::In
                     emit(code, encode::fmov_x64_f64(GprOrXzr::Gpr(Gpr::X16), va));
                     emit(code, encode::stp64_pre(GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Xzr, GprOrSp::Sp, neg16));
                     if let Some(sp_off) = ra.spill_sp_offset(vc_val) {
-                        emit_aarch64_fp_load(code, VecReg::V16, GprOrSp::Sp, sp_off + 16, node.ty);
+                        emit_aarch64_fp_load(code, VecReg::V16, frame_reg(ra), frame_off(ra, sp_off, 16), node.ty);
                     } else {
                         let bits = func.const_bits(vc_val).unwrap_or(0);
                         emit_materialize_const(code, Gpr::X16, bits);

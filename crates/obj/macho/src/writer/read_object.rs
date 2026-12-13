@@ -168,6 +168,13 @@ pub fn read_relocatable_macho(bytes: &[u8]) -> Option<Artifact> {
                 has_tvars = true;
                 sec_map[i] = Some(MappedMachoSec::Tvars);
             }
+            ("__TEXT", "__eh_frame") => {
+                let text_addr = (0..i)
+                    .find(|&j| matches!(sec_map[j], Some(MappedMachoSec::Std(SectionId::Text))))
+                    .map_or(0, |j| sec_addrs[j]);
+                art.eh_frame = super::object::unplace_eh_frame(data, text_addr, addr);
+                sec_map[i] = Some(MappedMachoSec::Debug);
+            }
             ("__DWARF", "__debug_line") => {
                 art.debug_line = data.to_vec();
                 sec_map[i] = Some(MappedMachoSec::Debug);

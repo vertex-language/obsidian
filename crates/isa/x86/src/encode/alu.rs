@@ -356,6 +356,30 @@ pub const fn tzcnt64_rr(dst: Gpr, src: Gpr) -> EncodedInst {
     out
 }
 
+/// `bsf dst64, src64` (`REX.W 0F BC /r`): index of the lowest set bit; ZF=1 (and `dst`
+/// undefined) when `src` is 0.
+#[inline]
+pub const fn bsf64_rr(dst: Gpr, src: Gpr) -> EncodedInst {
+    let mut out = EncodedInst::EMPTY;
+    emit_rex(&mut out, true, dst.rex_bit(), 0, src.rex_bit(), false);
+    out.push(0x0F);
+    out.push(0xBC);
+    out.push(modrm(0b11, dst.low3(), src.low3()));
+    out
+}
+
+/// `bsr dst64, src64` (`REX.W 0F BD /r`): index of the highest set bit; ZF=1 (and `dst`
+/// undefined) when `src` is 0.
+#[inline]
+pub const fn bsr64_rr(dst: Gpr, src: Gpr) -> EncodedInst {
+    let mut out = EncodedInst::EMPTY;
+    emit_rex(&mut out, true, dst.rex_bit(), 0, src.rex_bit(), false);
+    out.push(0x0F);
+    out.push(0xBD);
+    out.push(modrm(0b11, dst.low3(), src.low3()));
+    out
+}
+
 /// `lzcnt dst64, src64` (`F3 + REX.W + 0F BD /r`)
 #[inline]
 pub const fn lzcnt64_rr(dst: Gpr, src: Gpr) -> EncodedInst {

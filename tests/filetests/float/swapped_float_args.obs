@@ -14,7 +14,7 @@ entry:
     %v2 = f64.bitcast %v0
     %v3 = f64.bitcast %v1
     %v4 = ptr.sym @sub_fp
-    %v5 = call.indirect %v4(%v3, %v2)
+    %v5 = call.indirect %v4(%v3, %v2) -> f64
     %v6 = i64.bitcast %v5
     ret %v6
 }

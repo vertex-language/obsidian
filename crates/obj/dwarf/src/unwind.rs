@@ -13,7 +13,6 @@ const DW_CFA_ADVANCE_LOC1: u8 = 0x02;
 const DW_CFA_ADVANCE_LOC2: u8 = 0x03;
 const DW_CFA_OFFSET_MASK: u8 = 0x80;
 const DW_CFA_DEF_CFA: u8 = 0x0C;
-const DW_CFA_DEF_CFA_REGISTER: u8 = 0x0D;
 const DW_CFA_DEF_CFA_OFFSET: u8 = 0x0E;
 const DW_EH_PE_PCREL_SDATA4: u8 = 0x1B;
 
@@ -80,14 +79,18 @@ pub fn emit_eh_frame(art: &Artifact) -> Vec<u8> {
                 fde_body.extend_from_slice(&(delta as u16).to_le_bytes());
             }
 
-            let total_cfa = init_cfa_off + (info.stack_alloc as u64);
-            if total_cfa != init_cfa_off {
-                fde_body.push(DW_CFA_DEF_CFA_OFFSET);
-                write_uleb128(&mut fde_body, total_cfa);
-            }
             if info.uses_fp {
-                fde_body.push(DW_CFA_DEF_CFA_REGISTER);
+                // The frame pointer points at the 16-byte frame record (saved frame pointer and
+                // return address) just below the CFA, on x86-64 and AArch64 alike.
+                fde_body.push(DW_CFA_DEF_CFA);
                 write_uleb128(&mut fde_body, fp_reg);
+                write_uleb128(&mut fde_body, 16);
+            } else {
+                let total_cfa = init_cfa_off + (info.stack_alloc as u64);
+                if total_cfa != init_cfa_off {
+                    fde_body.push(DW_CFA_DEF_CFA_OFFSET);
+                    write_uleb128(&mut fde_body, total_cfa);
+                }
             }
             for &(dwarf_reg, cfa_off) in &info.saved_regs {
                 if cfa_off <= 0 && ((-cfa_off) % 8 == 0) {
@@ -197,20 +200,47 @@ pub fn emit_win64_unwind_with_handler(art: &Artifact, handler_rva: u32) -> (Vec<
 
         let mut codes: Vec<u16> = Vec::new();
         let prolog_off = info.prologue_size.min(255) as u8;
+        let code = |op: u8, op_info: u8| (prolog_off as u16) | ((((op_info << 4) | op) as u16) << 8);
 
-        if info.stack_alloc >= 8 && info.stack_alloc <= 128 && (info.stack_alloc % 8) == 0 {
-            let op_info = ((info.stack_alloc - 8) / 8) as u8;
-            codes.push((prolog_off as u16) | (((op_info << 4) | 2) as u16) << 8);
-        } else if info.stack_alloc > 128 && (info.stack_alloc % 8) == 0 {
-            let scaled = info.stack_alloc / 8;
+        // `saved_regs` lists the GPR pushes in prologue order (DWARF numbers); the rest of
+        // `stack_alloc` is one `sub rsp`. Unwind codes run in reverse prologue order.
+        let pushes: Vec<u8> = info
+            .saved_regs
+            .iter()
+            .filter_map(|&(dwarf, _)| win64_gpr_from_dwarf(dwarf))
+            .collect();
+        let pushes = if pushes.len() == info.saved_regs.len() && (pushes.len() as u32) * 8 <= info.stack_alloc {
+            pushes
+        } else {
+            Vec::new()
+        };
+        let alloc = info.stack_alloc - (pushes.len() as u32) * 8;
+        // A frame pointer is RBP pushed first; it then points `below` bytes above the final RSP.
+        // Windows describes it as if set last, `FrameOffset * 16` bytes above RSP.
+        let below = alloc + (pushes.len().saturating_sub(1) as u32) * 8;
+        let frame_offset = if info.uses_fp && pushes.first() == Some(&WIN64_RBP) && below % 16 == 0 && below / 16 <= 15 {
+            Some((below / 16) as u8)
+        } else {
+            None
+        };
+        if frame_offset.is_some() {
+            codes.push(code(UWOP_SET_FPREG, 0));
+        }
+        if alloc >= 8 && alloc <= 128 && (alloc % 8) == 0 {
+            codes.push(code(UWOP_ALLOC_SMALL, ((alloc - 8) / 8) as u8));
+        } else if alloc > 128 && (alloc % 8) == 0 {
+            let scaled = alloc / 8;
             if scaled <= u16::MAX as u32 {
-                codes.push((prolog_off as u16) | (1u16 << 8));
+                codes.push(code(UWOP_ALLOC_LARGE, 0));
                 codes.push(scaled as u16);
             } else {
-                codes.push((prolog_off as u16) | ((1u16 | (1u16 << 4)) << 8));
-                codes.push((info.stack_alloc & 0xFFFF) as u16);
-                codes.push((info.stack_alloc >> 16) as u16);
+                codes.push(code(UWOP_ALLOC_LARGE, 1));
+                codes.push((alloc & 0xFFFF) as u16);
+                codes.push((alloc >> 16) as u16);
             }
+        }
+        for &reg in pushes.iter().rev() {
+            codes.push(code(UWOP_PUSH_NONVOL, reg));
         }
 
         let flags = if info.call_sites.is_empty() {
@@ -221,7 +251,10 @@ pub fn emit_win64_unwind_with_handler(art: &Artifact, handler_rva: u32) -> (Vec<
         xdata.push(1 | (flags << 3));
         xdata.push(prolog_off);
         xdata.push(codes.len() as u8);
-        xdata.push(if info.uses_fp { 5 } else { 0 });
+        xdata.push(match frame_offset {
+            Some(off) => WIN64_RBP | (off << 4),
+            None => 0,
+        });
         for c in &codes {
             xdata.extend_from_slice(&c.to_le_bytes());
         }
@@ -257,4 +290,28 @@ pub fn make_unwind_info(
         saved_regs,
         call_sites: Vec::new(),
     }
+}
+
+const UWOP_PUSH_NONVOL: u8 = 0;
+const UWOP_ALLOC_LARGE: u8 = 1;
+const UWOP_ALLOC_SMALL: u8 = 2;
+const UWOP_SET_FPREG: u8 = 3;
+/// RBP in the Windows x64 register numbering.
+const WIN64_RBP: u8 = 5;
+
+/// Maps an x86-64 DWARF register number (`rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp, r8..r15`)
+/// to the Windows x64 unwind numbering (`rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8..r15`).
+fn win64_gpr_from_dwarf(dwarf: u8) -> Option<u8> {
+    Some(match dwarf {
+        0 => 0,
+        1 => 2,
+        2 => 1,
+        3 => 3,
+        4 => 6,
+        5 => 7,
+        6 => 5,
+        7 => 4,
+        8..=15 => dwarf,
+        _ => return None,
+    })
 }

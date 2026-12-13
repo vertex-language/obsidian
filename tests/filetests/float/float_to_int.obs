@@ -15,6 +15,6 @@ entry:
     %v2 = f64.bitcast %v0
     %v3 = f64.bitcast %v1
     %v4 = f32.demote %v3, %v0
-    %v5 = call @float_to_int(%v2, %v4)
+    %v5 = call @float_to_int(%v2, %v4) -> i64
     ret %v5
 }

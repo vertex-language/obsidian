@@ -138,6 +138,9 @@ fn inline_impl(
                     && node.op == Opcode::Call
                     && !node.has_second_result()
                     && (node.subop & 0x80) == 0 // non-variadic
+                    // A byval argument is a copy the callee may write; inlining would hand it the
+                    // caller's memory instead.
+                    && !caller.call_param_attrs(inst_val).iter().any(|a| a.byval_size > 0)
                     && let Some(Some(callee_idx)) = inlineable.get(node.args[0] as usize)
                     && *callee_idx != caller_idx
                     && let Some(callee) = snapshots[*callee_idx].as_ref()
@@ -251,6 +254,8 @@ fn is_inline_candidate(func: &Function, max_insts: usize, cold_syms: &[bool]) ->
         || func.blocks.is_empty()
         || func.blocks.len() > MAX_INLINE_BLOCKS
         || func.return_types.len() > 1
+        // Byval parameters are the callee's own copies (see the call-site check in `inline_impl`).
+        || func.attrs.param_attrs.iter().any(|a| a.byval_size > 0)
     {
         return false;
     }

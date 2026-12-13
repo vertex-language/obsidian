@@ -92,10 +92,11 @@ pub fn link_dynamic_executable_with_rpaths(
         .iter()
         .map(|l| l.symbols.iter().map(|s| s.as_str()).collect())
         .collect();
-    let lib_specs: Vec<(&str, &[&str])> = libs
+    let names = load_names(libs, merged.target.obj_format, rpaths);
+    let lib_specs: Vec<(&str, &[&str])> = names
         .iter()
         .zip(sym_slices.iter())
-        .map(|(l, syms)| (l.name.as_str(), syms.as_slice()))
+        .map(|(n, syms)| (n.as_str(), syms.as_slice()))
         .collect();
 
     match merged.target.obj_format {
@@ -151,10 +152,11 @@ pub fn link_shared_library_with_rpaths(
         .iter()
         .map(|l| l.symbols.iter().map(|s| s.as_str()).collect())
         .collect();
-    let lib_specs: Vec<(&str, &[&str])> = libs
+    let names = load_names(libs, merged.target.obj_format, rpaths);
+    let lib_specs: Vec<(&str, &[&str])> = names
         .iter()
         .zip(sym_slices.iter())
-        .map(|(l, syms)| (l.name.as_str(), syms.as_slice()))
+        .map(|(n, syms)| (n.as_str(), syms.as_slice()))
         .collect();
 
     match merged.target.obj_format {
@@ -217,10 +219,11 @@ pub fn link_pie_executable_with_rpaths(
         .iter()
         .map(|l| l.symbols.iter().map(|s| s.as_str()).collect())
         .collect();
-    let lib_specs: Vec<(&str, &[&str])> = libs
+    let names = load_names(libs, merged.target.obj_format, rpaths);
+    let lib_specs: Vec<(&str, &[&str])> = names
         .iter()
         .zip(sym_slices.iter())
-        .map(|(l, syms)| (l.name.as_str(), syms.as_slice()))
+        .map(|(n, syms)| (n.as_str(), syms.as_slice()))
         .collect();
 
     match merged.target.obj_format {
@@ -235,3 +238,18 @@ pub fn link_pie_executable_with_rpaths(
     }
 }
 
+/// The names to record for `libs`. dyld searches `LC_RPATH` only for names
+/// that start with `@rpath/`, while ELF searches `DT_RUNPATH` for any bare
+/// `DT_NEEDED` name: so when there are rpaths, a bare name (no `/`) becomes
+/// `@rpath/<name>` on Mach-O, and both formats find the library the same way.
+fn load_names(libs: &[DynamicLib], format: ObjFormat, rpaths: &[&str]) -> Vec<String> {
+    libs.iter()
+        .map(|l| {
+            if format == ObjFormat::MachO && !rpaths.is_empty() && !l.name.contains('/') {
+                alloc::format!("@rpath/{}", l.name)
+            } else {
+                l.name.clone()
+            }
+        })
+        .collect()
+}

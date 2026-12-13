@@ -124,7 +124,7 @@ pub(in crate::lower) fn emit_block_arg_moves(
                 emit(code, encode::fmov_f64_x64(VecReg::V16, GprOrXzr::Xzr));
                 VecReg::V16
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                emit_aarch64_fp_load(code, VecReg::V16, GprOrSp::Sp, sp_off + sp_shift, ir::Type::V128);
+                emit_aarch64_fp_load(code, VecReg::V16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::V128);
                 VecReg::V16
             } else {
                 emit(code, encode::fmov_f64_x64(VecReg::V16, GprOrXzr::Xzr));
@@ -140,7 +140,7 @@ pub(in crate::lower) fn emit_block_arg_moves(
                 emit_materialize_const(code, Gpr::X16, bits);
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
                 let ld_ty = if ty == ir::Type::F32 { ir::Type::I32 } else { ir::Type::I64 };
-                emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + sp_shift, ld_ty, None);
+                emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ld_ty, None);
             } else {
                 emit_materialize_const(code, Gpr::X16, 0);
             }
@@ -150,14 +150,14 @@ pub(in crate::lower) fn emit_block_arg_moves(
                 r
             } else if func.insts[arg_val.index()].op == ir::Opcode::StackSlot {
                 let slot_off = ra.stack_slot_sp_offset(arg_val).unwrap_or(0);
-                emit_base_plus_offset(code, Gpr::X16, GprOrSp::Sp, slot_off + sp_shift);
+                emit_base_plus_offset(code, Gpr::X16, frame_reg(ra), frame_off(ra, slot_off, sp_shift));
                 Gpr::X16
             } else if func.insts[arg_val.index()].op == ir::Opcode::Const {
                 let bits = func.const_bits(arg_val).unwrap_or(0);
                 emit_materialize_const(code, Gpr::X16, bits);
                 Gpr::X16
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + sp_shift, ir::Type::I64, None);
+                emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::I64, None);
                 Gpr::X16
             } else {
                 emit_materialize_const(code, Gpr::X16, 0);
@@ -184,7 +184,7 @@ pub(in crate::lower) fn emit_block_arg_moves(
                 emit_aarch64_fp_load(code, VecReg::V16, GprOrSp::Sp, 0, ir::Type::V128);
                 emit(code, encode::add64_imm(GprOrSp::Sp, GprOrSp::Sp, 16, false));
                 if let Some(sp_off) = ra.spill_sp_offset(param_val) {
-                    emit_aarch64_fp_store(code, VecReg::V16, GprOrSp::Sp, sp_off + sp_shift, ir::Type::V128);
+                    emit_aarch64_fp_store(code, VecReg::V16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::V128);
                 }
             }
             continue;
@@ -195,12 +195,12 @@ pub(in crate::lower) fn emit_block_arg_moves(
                 emit(code, encode::fmov_f64_x64(dst_vec, GprOrXzr::Gpr(Gpr::X16)));
             } else if let Some(sp_off) = ra.spill_sp_offset(param_val) {
                 let st_ty = if ty == ir::Type::F32 { ir::Type::I32 } else { ir::Type::I64 };
-                emit_aarch64_store(code, Gpr::X16, GprOrSp::Sp, sp_off + sp_shift, st_ty);
+                emit_aarch64_store(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), st_ty);
             }
         } else if let Some(dst_reg) = ra.loc(param_val).as_aarch64_gpr() {
             emit(code, encode::mov64_rr(dst_reg, Gpr::X16));
         } else if let Some(sp_off) = ra.spill_sp_offset(param_val) {
-            emit_aarch64_store(code, Gpr::X16, GprOrSp::Sp, sp_off + sp_shift, ir::Type::I64);
+            emit_aarch64_store(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, sp_shift), ir::Type::I64);
         }
     }
 }
@@ -345,7 +345,7 @@ pub(in crate::lower) fn load_val_vec(
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        emit_aarch64_fp_load(code, scratch, GprOrSp::Sp, sp_off, node.ty);
+        emit_aarch64_fp_load(code, scratch, frame_reg(ra), frame_off(ra, sp_off, 0), node.ty);
     }
     scratch
 }
@@ -358,7 +358,7 @@ pub(in crate::lower) fn commit_dst_vec(
     src_reg: VecReg,
 ) {
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        emit_aarch64_fp_store(code, src_reg, GprOrSp::Sp, sp_off, func.insts[val.index()].ty);
+        emit_aarch64_fp_store(code, src_reg, frame_reg(ra), frame_off(ra, sp_off, 0), func.insts[val.index()].ty);
     }
 }
 
@@ -380,13 +380,13 @@ pub(in crate::lower) fn load_val_gpr(
         return reg;
     }
     if let Some(sp_off) = ra.byval_sp_offset(val) {
-        emit_base_plus_offset(code, scratch, GprOrSp::Sp, sp_off);
+        emit_base_plus_offset(code, scratch, frame_reg(ra), frame_off(ra, sp_off, 0));
         return scratch;
     }
     let node = func.insts[val.index()];
     if node.op == ir::Opcode::StackSlot {
         let sp_off = ra.stack_slot_sp_offset(val).unwrap_or(0);
-        emit_base_plus_offset(code, scratch, GprOrSp::Sp, sp_off);
+        emit_base_plus_offset(code, scratch, frame_reg(ra), frame_off(ra, sp_off, 0));
         return scratch;
     }
     if node.op == ir::Opcode::Const {
@@ -395,7 +395,7 @@ pub(in crate::lower) fn load_val_gpr(
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        emit_aarch64_load(code, scratch, GprOrSp::Sp, sp_off, node.ty, None);
+        emit_aarch64_load(code, scratch, frame_reg(ra), frame_off(ra, sp_off, 0), node.ty, None);
     }
     scratch
 }
@@ -409,7 +409,7 @@ pub(in crate::lower) fn commit_dst_gpr(code: &mut Vec<u8>, ra: &RegAllocResult, 
             obsidian_abi::ArgLoc::Stack { size: 4, .. } => ir::Type::I32,
             _ => ir::Type::I64,
         };
-        emit_aarch64_store(code, src_reg, GprOrSp::Sp, sp_off, ty);
+        emit_aarch64_store(code, src_reg, frame_reg(ra), frame_off(ra, sp_off, 0), ty);
     }
 }
 

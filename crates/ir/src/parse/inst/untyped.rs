@@ -13,7 +13,7 @@ use crate::types::{CallConv, Type};
 
 use super::super::{ParseError, parse_quoted_string, parse_return_types, parse_type};
 use super::{
-    extract_call_ret_tys, parse_asm_reg_spec, parse_bb_and_args, parse_mem_order, resolve_sym,
+    extract_call_ret_tys, parse_asm_reg_spec, parse_bb_and_args, parse_call_args, parse_mem_order, resolve_sym,
     resolve_val, split_asm_top_level, split_call_syntax, split_top_level_commas,
 };
 
@@ -22,6 +22,7 @@ pub(super) fn parse_untyped_inst(
     ln: usize,
     head: &str,
     rest: &str,
+    has_lhs: bool,
     func: &mut Function,
     val_map: &BTreeMap<String, Value>,
     bb_map: &BTreeMap<String, Block>,
@@ -216,16 +217,37 @@ pub(super) fn parse_untyped_inst(
                 .unwrap_or(16);
             return Ok(Some(alloc::vec![func.stack_alloc_dyn(bytes, align)]));
         }
-        "mem.copy" => {
+        "mem.copy" | "mem.move" => {
             let parts = split_top_level_commas(rest);
+            if parts.len() != 3 {
+                return Err(ParseError::new(ln, format!("expected `{head} %dst, %src, len`")));
+            }
             let dst = resolve_val(ln, parts[0], val_map)?;
             let src = resolve_val(ln, parts[1], val_map)?;
+            let is_move = head == "mem.move";
             if parts[2].starts_with('%') {
                 let len = resolve_val(ln, parts[2], val_map)?;
-                func.mem_copy(dst, src, len);
+                if is_move {
+                    func.mem_move(dst, src, len);
+                } else {
+                    func.mem_copy(dst, src, len);
+                }
             } else {
-                let len = parts[2].parse::<u16>().map_err(|_| ParseError::new(ln, "invalid mem.copy length"))?;
-                func.mem_copy_imm(dst, src, len);
+                let len = parts[2].parse::<u16>().map_err(|_| ParseError::new(ln, format!("invalid {head} length")))?;
+                if is_move {
+                    func.mem_move_imm(dst, src, len);
+                } else {
+                    func.mem_copy_imm(dst, src, len);
+                }
+            }
+            return Ok(Some(Vec::new()));
+        }
+        "va.start" | "va.end" => {
+            let ap = resolve_val(ln, rest, val_map)?;
+            if head == "va.start" {
+                func.va_start(ap);
+            } else {
+                func.va_end(ap);
             }
             return Ok(Some(Vec::new()));
         }
@@ -311,43 +333,53 @@ pub(super) fn parse_untyped_inst(
         }
         "frame.addr" => return Ok(Some(alloc::vec![func.frame_addr()])),
         "frame.return_addr" => return Ok(Some(alloc::vec![func.return_addr()])),
-        "call" | "tailcall" => {
-            let (sym_str, arg_list) = split_call_syntax(rest);
-            let sym = resolve_sym(ln, sym_str, sym_map)?;
-            let mut args = Vec::new();
-            for a in arg_list {
-                args.push(resolve_val(ln, a, val_map)?);
+        "call" | "tailcall" | "call.indirect" | "tailcall.indirect" => {
+            let (callee_str, arg_list) = split_call_syntax(rest);
+            let (args, attrs, fixed) = parse_call_args(ln, &arg_list, val_map)?;
+            let indirect = head.ends_with(".indirect");
+            let callee_ptr = if indirect { Some(resolve_val(ln, callee_str, val_map)?) } else { None };
+            let sym = if indirect { None } else { Some(resolve_sym(ln, callee_str, sym_map)?) };
+            if fixed.is_some() && head.starts_with("tailcall") {
+                return Err(ParseError::new(ln, "a tail call can't be variadic"));
             }
-            if head == "tailcall" {
-                func.tail_call(sym, &args);
-                return Ok(Some(Vec::new()));
+            let results = if head.starts_with("tailcall") {
+                match (sym, callee_ptr) {
+                    (Some(s), _) => func.tail_call(s, &args),
+                    (_, Some(p)) => func.tail_call_indirect(p, &args),
+                    _ => unreachable!(),
+                }
+                Vec::new()
+            } else {
+                let ret_tys = extract_call_ret_tys(ln, rest)?;
+                // With no `-> type`, a call whose result is used returns i64; otherwise nothing.
+                let ret_ty = ret_tys.first().copied().unwrap_or(if has_lhs { Type::I64 } else { Type::Void });
+                if fixed.is_some() && (head.starts_with("tailcall") || ret_tys.len() > 1) {
+                    return Err(ParseError::new(ln, "a variadic call has at most one result"));
+                }
+                match (sym, callee_ptr, ret_tys.len() > 1) {
+                    (Some(s), _, false) if fixed.is_some() => alloc::vec![func.call_variadic(s, fixed.unwrap(), &args, ret_ty)],
+                    (_, Some(p), false) if fixed.is_some() => {
+                        alloc::vec![func.call_indirect_variadic(p, fixed.unwrap(), &args, ret_ty)]
+                    }
+                    (Some(s), _, true) => func.call_multi(s, &args, &ret_tys),
+                    (Some(s), _, false) => alloc::vec![func.call(s, &args, ret_ty)],
+                    (_, Some(p), true) => func.call_indirect_multi(p, &args, &ret_tys),
+                    (_, Some(p), false) => alloc::vec![func.call_indirect(p, &args, ret_ty)],
+                    _ => unreachable!(),
+                }
+            };
+            if !attrs.is_empty() {
+                let call = match results.first() {
+                    Some(&v) => v,
+                    None => *func.blocks[func.current_block.index()].insts.last().unwrap(),
+                };
+                func.set_call_param_attrs(call, &attrs);
             }
-            let ret_tys = extract_call_ret_tys(ln, rest)?;
-            if ret_tys.len() > 1 {
-                return Ok(Some(func.call_multi(sym, &args, &ret_tys)));
-            }
-            let ret_ty = ret_tys.first().copied().unwrap_or(Type::I64);
-            let v = func.call(sym, &args, ret_ty);
-            return Ok(Some(alloc::vec![v]));
-        }
-        "call.indirect" | "tailcall.indirect" => {
-            let (ptr_str, arg_list) = split_call_syntax(rest);
-            let callee_ptr = resolve_val(ln, ptr_str, val_map)?;
-            let mut args = Vec::new();
-            for a in arg_list {
-                args.push(resolve_val(ln, a, val_map)?);
-            }
-            if head == "tailcall.indirect" {
-                func.tail_call_indirect(callee_ptr, &args);
-                return Ok(Some(Vec::new()));
-            }
-            let ret_tys = extract_call_ret_tys(ln, rest)?;
-            if ret_tys.len() > 1 {
-                return Ok(Some(func.call_indirect_multi(callee_ptr, &args, &ret_tys)));
-            }
-            let ret_ty = ret_tys.first().copied().unwrap_or(Type::I64);
-            let v = func.call_indirect(callee_ptr, &args, ret_ty);
-            return Ok(Some(alloc::vec![v]));
+            return Ok(Some(if results.first().is_some_and(|&v| func.insts[v.index()].ty == Type::Void) {
+                Vec::new()
+            } else {
+                results
+            }));
         }
         "call.unwind" | "call.indirect.unwind" => {
             let (call_part, after_arrow) = rest
@@ -359,10 +391,11 @@ pub(super) fn parse_untyped_inst(
                 (call_part.trim(), Vec::new())
             };
             let (callee_str, arg_list) = split_call_syntax(call_head);
-            let mut args = Vec::new();
-            for a in arg_list {
-                args.push(resolve_val(ln, a, val_map)?);
+            let (args, call_attrs, fixed) = parse_call_args(ln, &arg_list, val_map)?;
+            if fixed.is_some() {
+                return Err(ParseError::new(ln, "`call.unwind` can't be variadic"));
             }
+            let default_ret = if has_lhs { Type::I64 } else { Type::Void };
             let branch_parts = split_top_level_commas(after_arrow);
             if branch_parts.len() != 2 {
                 return Err(ParseError::new(
@@ -378,55 +411,31 @@ pub(super) fn parse_untyped_inst(
                 .unwrap_or(branch_parts[1]);
             let (unwind_bb, unwind_args) = parse_bb_and_args(ln, unwind_str, val_map, bb_map)?;
 
-            if head == "call.indirect.unwind" {
+            let results = if head == "call.indirect.unwind" {
                 let callee_ptr = resolve_val(ln, callee_str, val_map)?;
                 if ret_tys.len() > 1 {
-                    return Ok(Some(func.call_indirect_unwind_multi(
-                        callee_ptr,
-                        &args,
-                        &ret_tys,
-                        normal_bb,
-                        &normal_args,
-                        unwind_bb,
-                        &unwind_args,
-                    )));
+                    func.call_indirect_unwind_multi(
+                        callee_ptr, &args, &ret_tys, normal_bb, &normal_args, unwind_bb, &unwind_args,
+                    )
+                } else {
+                    let ret_ty = ret_tys.first().copied().unwrap_or(default_ret);
+                    alloc::vec![func.call_indirect_unwind(
+                        callee_ptr, &args, ret_ty, normal_bb, &normal_args, unwind_bb, &unwind_args,
+                    )]
                 }
-                let ret_ty = ret_tys.first().copied().unwrap_or(Type::I64);
-                let v = func.call_indirect_unwind(
-                    callee_ptr,
-                    &args,
-                    ret_ty,
-                    normal_bb,
-                    &normal_args,
-                    unwind_bb,
-                    &unwind_args,
-                );
-                return Ok(Some(alloc::vec![v]));
             } else {
                 let sym = resolve_sym(ln, callee_str, sym_map)?;
                 if ret_tys.len() > 1 {
-                    return Ok(Some(func.call_unwind_multi(
-                        sym,
-                        &args,
-                        &ret_tys,
-                        normal_bb,
-                        &normal_args,
-                        unwind_bb,
-                        &unwind_args,
-                    )));
+                    func.call_unwind_multi(sym, &args, &ret_tys, normal_bb, &normal_args, unwind_bb, &unwind_args)
+                } else {
+                    let ret_ty = ret_tys.first().copied().unwrap_or(default_ret);
+                    alloc::vec![func.call_unwind(sym, &args, ret_ty, normal_bb, &normal_args, unwind_bb, &unwind_args)]
                 }
-                let ret_ty = ret_tys.first().copied().unwrap_or(Type::I64);
-                let v = func.call_unwind(
-                    sym,
-                    &args,
-                    ret_ty,
-                    normal_bb,
-                    &normal_args,
-                    unwind_bb,
-                    &unwind_args,
-                );
-                return Ok(Some(alloc::vec![v]));
+            };
+            if !call_attrs.is_empty() {
+                func.set_call_param_attrs(results[0], &call_attrs);
             }
+            return Ok(Some(results));
         }
         "resume.unwind" => {
             let exn = resolve_val(ln, rest, val_map)?;

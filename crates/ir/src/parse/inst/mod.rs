@@ -32,6 +32,10 @@ pub(super) fn parse_function_body(
     func.attrs.align = hdr.align;
     func.attrs.kernel = hdr.kernel.clone();
     func.attrs.visible = hdr.visible;
+    func.attrs.variadic = hdr.variadic;
+    func.attrs.section = hdr.section.clone();
+    func.attrs.param_attrs = hdr.param_attrs.clone();
+    func.attrs.ret_ext = hdr.ret_ext;
 
     let mut val_map: BTreeMap<String, Value> = BTreeMap::new();
     let mut bb_map: BTreeMap<String, Block> = BTreeMap::new();
@@ -96,7 +100,8 @@ pub(super) fn parse_function_body(
             (Vec::new(), line)
         };
 
-        let produced = parse_and_emit_inst(ln, rhs, &mut func, &val_map, &bb_map, sym_map)?;
+        let has_lhs = !lhs_names.is_empty();
+        let produced = parse_and_emit_inst(ln, rhs, has_lhs, &mut func, &val_map, &bb_map, sym_map)?;
         for (name, val) in lhs_names.into_iter().zip(produced) {
             val_map.insert(name, val);
         }
@@ -186,9 +191,11 @@ pub(super) fn split_top_level_commas(s: &str) -> Vec<&str> {
     parts
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_and_emit_inst(
     ln: usize,
     rhs: &str,
+    has_lhs: bool,
     func: &mut Function,
     val_map: &BTreeMap<String, Value>,
     bb_map: &BTreeMap<String, Block>,
@@ -200,14 +207,14 @@ fn parse_and_emit_inst(
     };
 
 
-    if let Some(vals) = untyped::parse_untyped_inst(ln, head, rest, func, val_map, bb_map, sym_map)? {
+    if let Some(vals) = untyped::parse_untyped_inst(ln, head, rest, has_lhs, func, val_map, bb_map, sym_map)? {
         return Ok(vals);
     }
 
     typed::parse_typed_inst(ln, rhs, head, rest, func, val_map, sym_map)
 }
 
-fn split_asm_top_level(s: &str) -> Vec<&str> {
+pub(in crate::parse) fn split_asm_top_level(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut in_quotes = false;
     let mut escape = false;
@@ -310,16 +317,41 @@ fn split_call_syntax(s: &str) -> (&str, Vec<&str>) {
     if let Some(lp) = base.find('(') {
         let rp = base.rfind(')').unwrap_or(base.len());
         let callee = base[..lp].trim();
-        let inner = base[lp + 1..rp].trim();
-        let args = if inner.is_empty() {
-            Vec::new()
-        } else {
-            inner.split(',').map(|a| a.trim()).collect()
-        };
-        (callee, args)
+        (callee, split_top_level_commas(base[lp + 1..rp].trim()))
     } else {
         (base, Vec::new())
     }
+}
+
+/// Call arguments, each `%v [byval(size, align)] [sext|zext]`: the values, their ABI attributes,
+/// and for a variadic call (`...` after the fixed arguments) the number of fixed arguments.
+fn parse_call_args(
+    ln: usize,
+    args: &[&str],
+    val_map: &BTreeMap<String, Value>,
+) -> Result<(Vec<Value>, Vec<crate::meta::ParamAttr>, Option<u8>), ParseError> {
+    let mut vals = Vec::new();
+    let mut attrs = Vec::new();
+    let mut fixed = None;
+    for a in args {
+        let a = a.trim();
+        if a == "..." {
+            if fixed.is_some() {
+                return Err(ParseError::new(ln, "`...` appears twice in a call"));
+            }
+            fixed = Some(u8::try_from(vals.len()).ok().filter(|&n| n < 0x80).ok_or_else(|| {
+                ParseError::new(ln, "a variadic call takes at most 127 fixed arguments")
+            })?);
+            continue;
+        }
+        let (v, attr_s) = match a.find(char::is_whitespace) {
+            Some(i) => (&a[..i], &a[i..]),
+            None => (a, ""),
+        };
+        vals.push(resolve_val(ln, v, val_map)?);
+        attrs.push(super::header::parse_param_attr(ln, attr_s)?);
+    }
+    Ok((vals, super::header::trim_param_attrs(attrs), fixed))
 }
 
 fn extract_call_ret_tys(ln: usize, s: &str) -> Result<Vec<Type>, ParseError> {

@@ -1,0 +1,153 @@
+; clz, ctz and popcnt on i8, i16, i32 and i64, including 0 (clz and ctz return the width).
+; The baseline x86-64 target has no LZCNT, TZCNT or POPCNT, so this also covers the fallback sequences.
+; run: @clz_8(0) == 8
+; run: @clz_8(1) == 7
+; run: @clz_8(128) == 0
+; run: @clz_8(255) == 0
+; run: @clz_8(224) == 0
+; run: @clz_16(0) == 16
+; run: @clz_16(1) == 15
+; run: @clz_16(32768) == 0
+; run: @clz_16(65535) == 0
+; run: @clz_16(52704) == 0
+; run: @clz_32(0) == 32
+; run: @clz_32(1) == 31
+; run: @clz_32(2147483648) == 0
+; run: @clz_32(4294967295) == 0
+; run: @clz_32(2309737952) == 0
+; run: @clz_64(0) == 64
+; run: @clz_64(1) == 63
+; run: @clz_64(-9223372036854775808) == 0
+; run: @clz_64(-1) == 0
+; run: @clz_64(81985529216486880) == 7
+; run: @ctz_8(0) == 8
+; run: @ctz_8(1) == 0
+; run: @ctz_8(128) == 7
+; run: @ctz_8(255) == 0
+; run: @ctz_8(224) == 5
+; run: @ctz_16(0) == 16
+; run: @ctz_16(1) == 0
+; run: @ctz_16(32768) == 15
+; run: @ctz_16(65535) == 0
+; run: @ctz_16(52704) == 5
+; run: @ctz_32(0) == 32
+; run: @ctz_32(1) == 0
+; run: @ctz_32(2147483648) == 31
+; run: @ctz_32(4294967295) == 0
+; run: @ctz_32(2309737952) == 5
+; run: @ctz_64(0) == 64
+; run: @ctz_64(1) == 0
+; run: @ctz_64(-9223372036854775808) == 63
+; run: @ctz_64(-1) == 0
+; run: @ctz_64(81985529216486880) == 5
+; run: @popcnt_8(0) == 0
+; run: @popcnt_8(1) == 1
+; run: @popcnt_8(128) == 1
+; run: @popcnt_8(255) == 8
+; run: @popcnt_8(224) == 3
+; run: @popcnt_16(0) == 0
+; run: @popcnt_16(1) == 1
+; run: @popcnt_16(32768) == 1
+; run: @popcnt_16(65535) == 16
+; run: @popcnt_16(52704) == 8
+; run: @popcnt_32(0) == 0
+; run: @popcnt_32(1) == 1
+; run: @popcnt_32(2147483648) == 1
+; run: @popcnt_32(4294967295) == 32
+; run: @popcnt_32(2309737952) == 16
+; run: @popcnt_64(0) == 0
+; run: @popcnt_64(1) == 1
+; run: @popcnt_64(-9223372036854775808) == 1
+; run: @popcnt_64(-1) == 64
+; run: @popcnt_64(81985529216486880) == 28
+module @bit_counts_all_widths
+
+export fn @clz_8(%v0: i64) -> i64 {
+entry:
+    %v1 = i8.trunc %v0
+    %v2 = i8.clz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @clz_16(%v0: i64) -> i64 {
+entry:
+    %v1 = i16.trunc %v0
+    %v2 = i16.clz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @clz_32(%v0: i64) -> i64 {
+entry:
+    %v1 = i32.trunc %v0
+    %v2 = i32.clz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @clz_64(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.clz %v0
+    ret %v1
+}
+
+export fn @ctz_8(%v0: i64) -> i64 {
+entry:
+    %v1 = i8.trunc %v0
+    %v2 = i8.ctz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @ctz_16(%v0: i64) -> i64 {
+entry:
+    %v1 = i16.trunc %v0
+    %v2 = i16.ctz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @ctz_32(%v0: i64) -> i64 {
+entry:
+    %v1 = i32.trunc %v0
+    %v2 = i32.ctz %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @ctz_64(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.ctz %v0
+    ret %v1
+}
+
+export fn @popcnt_8(%v0: i64) -> i64 {
+entry:
+    %v1 = i8.trunc %v0
+    %v2 = i8.popcnt %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @popcnt_16(%v0: i64) -> i64 {
+entry:
+    %v1 = i16.trunc %v0
+    %v2 = i16.popcnt %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @popcnt_32(%v0: i64) -> i64 {
+entry:
+    %v1 = i32.trunc %v0
+    %v2 = i32.popcnt %v1
+    %v3 = i64.ext.u %v2
+    ret %v3
+}
+
+export fn @popcnt_64(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.popcnt %v0
+    ret %v1
+}

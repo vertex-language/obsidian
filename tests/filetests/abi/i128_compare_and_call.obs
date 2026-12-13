@@ -21,7 +21,7 @@ entry:
     %v4 = stack.slot size=16, align=16
     i128.store %v4, %v2
     %v6 = i128.load %v4
-    %v7 = call @i128_arith(%v6, %v3)
+    %v7 = call @i128_arith(%v6, %v3) -> i128
     %v8 = i128.cmp.slt %v2, %v3
     %v9 = i128.cmp.ult %v2, %v3
     %v10 = i128.cmp.eq %v2, %v3

@@ -61,7 +61,7 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
                 let imm = node.inline_imm1();
                 if func.insts[lhs_val.index()].op == ir::Opcode::StackSlot {
                     let sp_off = ra.stack_slot_sp_offset(lhs_val).unwrap_or(0) + imm;
-                    emit_base_plus_offset(code, dst, GprOrSp::Sp, sp_off);
+                    emit_base_plus_offset(code, dst, frame_reg(ra), frame_off(ra, sp_off, 0));
                 } else {
                     let lhs = load_val_gpr(code, func, ra, lhs_val, Gpr::X16);
                     emit_base_plus_offset(code, dst, GprOrSp::Gpr(lhs), imm);
@@ -666,7 +666,7 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
                 emit_materialize_const(code, Gpr::X16, func.const_bits(carry_val).unwrap_or(0));
                 Gpr::X16
             } else if let Some(sp_off) = ra.spill_sp_offset(carry_val) {
-                emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + 16, ir::Type::I64, None);
+                emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, 16), ir::Type::I64, None);
                 Gpr::X16
             } else {
                 emit_materialize_const(code, Gpr::X16, 0);

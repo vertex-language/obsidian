@@ -21,6 +21,10 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
             "aarch64-windows" | "aarch64-pc-windows-msvc" => Ok(Target::aarch64_windows()),
             "aarch64-android" | "aarch64-linux-android" => Ok(Target::aarch64_android()),
             "x86_64-android" | "x86_64-linux-android" => Ok(Target::x86_64_android()),
+            "systemz-linux" | "s390x-linux" | "s390x-unknown-linux-gnu" => Ok(Target::systemz_linux()),
+            "m68k-bare" | "m68k-none" | "m68k-unknown-none-elf" => Ok(Target::m68k_bare()),
+            "riscv64-linux" | "riscv64gc-unknown-linux-gnu" => Ok(Target::riscv64_linux()),
+            "wasm32-wasi" | "wasm32-wasip1" => Ok(Target::wasm32_wasi()),
             t if t.starts_with("nvptx64") => parse_nvptx_triple(t)
                 .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
             t if t.starts_with("air64") => parse_air_triple(t)
@@ -45,19 +49,8 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
             let v = v.trim().trim_matches('"');
             match k.trim() {
                 "arch" => {
-                    arch = match v {
-                        "x86_64" => Arch::X86_64,
-                        "x86_32" => Arch::X86_32,
-                        "aarch64" => Arch::AArch64,
-                        "systemz" => Arch::SystemZ,
-                        "m68k" => Arch::M68k,
-                        "riscv64" => Arch::Riscv64,
-                        "wasm32" => Arch::Wasm32,
-                        "wasm64" => Arch::Wasm64,
-                        "air64" => Arch::Air64,
-                        "nvptx64" => Arch::NvPtx64,
-                        _ => return Err(ParseError::new(ln, format!("unknown arch `{v}`"))),
-                    };
+                    arch = arch_from_name(v)
+                        .ok_or_else(|| ParseError::new(ln, format!("unknown arch `{v}`")))?;
                 }
                 "os" => {
                     os = match v {
@@ -213,3 +206,22 @@ fn split_target_kvs(s: &str) -> Vec<&str> {
     out
 }
 
+
+/// Every architecture, so the parser accepts each name [`Arch::as_str`] prints.
+const ALL_ARCHES: [Arch; 30] = [
+    Arch::X86_64, Arch::X86_32, Arch::AArch64, Arch::SystemZ, Arch::M68k, Arch::Arm,
+    Arch::Thumb2, Arch::PowerPC64, Arch::Sparc64, Arch::Riscv64, Arch::Riscv32,
+    Arch::LoongArch64, Arch::Mips64, Arch::Lanai, Arch::Arc, Arch::CSky, Arch::AmdGpu,
+    Arch::NvPtx64, Arch::SpirV, Arch::DirectX, Arch::Ve, Arch::Wasm32, Arch::Wasm64, Arch::Bpf,
+    Arch::Hexagon, Arch::Avr, Arch::Msp430, Arch::XCore, Arch::Xtensa, Arch::Air64,
+];
+
+/// An `arch=` value: a canonical name, or one of the aliases `x86_32`, `arm64` and `s390x`.
+fn arch_from_name(v: &str) -> Option<Arch> {
+    match v {
+        "x86_32" => Some(Arch::X86_32),
+        "arm64" => Some(Arch::AArch64),
+        "s390x" => Some(Arch::SystemZ),
+        _ => ALL_ARCHES.iter().copied().find(|a| a.as_str() == v),
+    }
+}

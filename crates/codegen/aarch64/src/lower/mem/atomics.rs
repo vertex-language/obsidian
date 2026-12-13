@@ -333,7 +333,7 @@ pub(super) fn lower_atomic(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
                     emit(code, encode::mov64_rr(Gpr::X0, r));
                 }
             } else if let Some(sp_off) = ra.spill_sp_offset(exp_val) {
-                emit_aarch64_load(code, Gpr::X0, GprOrSp::Sp, sp_off + 32, ir::Type::I64, None);
+                emit_aarch64_load(code, Gpr::X0, frame_reg(ra), frame_off(ra, sp_off, 32), ir::Type::I64, None);
             }
             match node.ty {
                 ir::Type::I1 | ir::Type::I8 => emit(code, encode::uxtb(GprOrXzr::Gpr(Gpr::X0), GprOrXzr::Gpr(Gpr::X0))),

@@ -1,6 +1,12 @@
 ; A runtime-sized stack allocation (stack.alloc_dyn).
+; `dyn_alloca_keeps_frame` checks that a stack slot and values spilled across the allocation still read back: 1000 + count * (1 + ... + 12) - 1.
+; `dyn_alloca_then_call` checks that a call's stack arguments don't overwrite a 32-byte-aligned block: 55 + 7 * 100 + 9 * 1000.
 ; run: @dyn_alloca_sum(16) == 42
 ; run: @dyn_alloca_sum(4096) == 42
+; run: @dyn_alloca_keeps_frame(4) == 1311
+; run: @dyn_alloca_keeps_frame(100) == 8799
+; run: @dyn_alloca_then_call(2) == 9755
+; run: @dyn_alloca_then_call(3) == 9755
 module @dyn_alloca
 
 export fn @dyn_alloca_sum(%v0: i64) -> i64 {
@@ -15,4 +21,104 @@ entry:
     %v8 = i64.load %v2, offset=8
     %v9 = i64.add %v7, %v8
     ret %v9
+}
+
+local fn @sum_ten(%v0: i64, %v1: i64, %v2: i64, %v3: i64, %v4: i64, %v5: i64, %v6: i64, %v7: i64, %v8: i64, %v9: i64) -> i64 {
+entry:
+    %v10 = i64.add %v0, %v1
+    %v11 = i64.add %v10, %v2
+    %v12 = i64.add %v11, %v3
+    %v13 = i64.add %v12, %v4
+    %v14 = i64.add %v13, %v5
+    %v15 = i64.add %v14, %v6
+    %v16 = i64.add %v15, %v7
+    %v17 = i64.add %v16, %v8
+    %v18 = i64.add %v17, %v9
+    ret %v18
+}
+
+export fn @dyn_alloca_then_call(%v0: i64) -> i64 {
+entry:
+    %v1 = i64.shl %v0, 3
+    %v2 = stack.alloc_dyn %v1, align=32
+    %v3 = i64.const 7
+    %v4 = i64.const 9
+    i64.store %v2, %v3
+    i64.store %v2, %v4, offset=8
+    %v7 = i64.const 1
+    %v8 = i64.const 2
+    %v9 = i64.const 3
+    %v10 = i64.const 4
+    %v11 = i64.const 5
+    %v12 = i64.const 6
+    %v13 = i64.const 7
+    %v14 = i64.const 8
+    %v15 = i64.const 9
+    %v16 = i64.const 10
+    %v17 = call @sum_ten(%v7, %v8, %v9, %v10, %v11, %v12, %v13, %v14, %v15, %v16) -> i64
+    %v18 = i64.load %v2
+    %v19 = i64.load %v2, offset=8
+    %v20 = i64.const 100
+    %v21 = i64.const 1000
+    %v22 = i64.mul %v18, %v20
+    %v23 = i64.mul %v19, %v21
+    %v24 = i64.to_int %v2
+    %v25 = i64.and %v24, 31
+    %v26 = i64.add %v17, %v22
+    %v27 = i64.add %v26, %v23
+    %v28 = i64.add %v27, %v25
+    ret %v28
+}
+
+export fn @dyn_alloca_keeps_frame(%v0: i64) -> i64 {
+entry:
+    %v1 = stack.slot size=8, align=8
+    %v2 = i64.const 1000
+    i64.store %v1, %v2
+    %v4 = i64.const 1
+    %v5 = i64.const 2
+    %v6 = i64.mul %v0, %v5
+    %v7 = i64.const 3
+    %v8 = i64.mul %v0, %v7
+    %v9 = i64.const 4
+    %v10 = i64.mul %v0, %v9
+    %v11 = i64.const 5
+    %v12 = i64.mul %v0, %v11
+    %v13 = i64.const 6
+    %v14 = i64.mul %v0, %v13
+    %v15 = i64.const 7
+    %v16 = i64.mul %v0, %v15
+    %v17 = i64.const 8
+    %v18 = i64.mul %v0, %v17
+    %v19 = i64.const 9
+    %v20 = i64.mul %v0, %v19
+    %v21 = i64.const 10
+    %v22 = i64.mul %v0, %v21
+    %v23 = i64.const 11
+    %v24 = i64.mul %v0, %v23
+    %v25 = i64.const 12
+    %v26 = i64.mul %v0, %v25
+    %v27 = i64.shl %v0, 3
+    %v28 = stack.alloc_dyn %v27, align=16
+    %v29 = i64.const -1
+    i64.store %v28, %v29
+    i64.store %v28, %v29, offset=8
+    i64.store %v28, %v29, offset=16
+    i64.store %v28, %v29, offset=24
+    %v34 = i64.load %v1
+    %v35 = i64.add %v34, %v0
+    %v36 = i64.add %v35, %v6
+    %v37 = i64.add %v36, %v8
+    %v38 = i64.add %v37, %v10
+    %v39 = i64.add %v38, %v12
+    %v40 = i64.add %v39, %v14
+    %v41 = i64.add %v40, %v16
+    %v42 = i64.add %v41, %v18
+    %v43 = i64.add %v42, %v20
+    %v44 = i64.add %v43, %v22
+    %v45 = i64.add %v44, %v24
+    %v46 = i64.add %v45, %v26
+    %v47 = i64.load %v28
+    %v48 = i64.add %v46, %v47
+    ret %v48
 }

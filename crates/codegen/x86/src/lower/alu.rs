@@ -62,7 +62,7 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
                     let sp_off = ra.stack_slot_sp_offset(lhs).unwrap_or(0) + imm;
                     emit(
                         code,
-                        encode::lea64(dst, MemoryOperand::base_disp(Gpr::Rsp, sp_off)),
+                        encode::lea64(dst, frame_mem(ra, sp_off, 0)),
                     );
                 } else {
                     let lhs_reg = load_val_gpr(code, func, ra, lhs, Gpr::R10);
@@ -536,13 +536,17 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
                     emit(code, encode::xor64_rr(Gpr::R10, Gpr::R11));
                     let skip = (code.len() - body_start) as i8;
                     code[jcc_pos + 1] = skip as u8;
-                } else if is_sub {
-                    // On x86, CF=1 (CondCode::B) means borrow (`lhs < rhs`) -> clamp to 0!
-                    emit_materialize_const(code, Gpr::R11, 0);
-                    emit(code, encode::cmovcc64_rr(CondCode::B, Gpr::R10, Gpr::R11));
                 } else {
-                    emit_materialize_const(code, Gpr::R11, -1);
-                    emit(code, encode::cmovcc64_rr(CondCode::B, Gpr::R10, Gpr::R11));
+                    // CF is the borrow (sub) or carry (add). `sbb r11, r11` turns it into a mask
+                    // (all ones when set) without another flag-setting instruction in between,
+                    // which a materialized constant (`xor r11, r11`) would be.
+                    emit(code, encode::sbb64_rr(Gpr::R11, Gpr::R11));
+                    if is_sub {
+                        emit(code, encode::not64_r(Gpr::R11));
+                        emit(code, encode::and64_rr(Gpr::R10, Gpr::R11));
+                    } else {
+                        emit(code, encode::or64_rr(Gpr::R10, Gpr::R11));
+                    }
                 }
             } else {
                 if is_sub {
@@ -601,7 +605,7 @@ pub(super) fn lower_alu(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstNo
                 emit_materialize_const(code, Gpr::R10, func.const_bits(carry_val).unwrap_or(0) as i64);
                 Gpr::R10
             } else if let Some(sp_off) = ra.spill_sp_offset(carry_val) {
-                emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 16)));
+                emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, 16)));
                 Gpr::R10
             } else {
                 emit_materialize_const(code, Gpr::R10, 0);

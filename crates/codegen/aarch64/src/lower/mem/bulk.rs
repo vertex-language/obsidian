@@ -199,8 +199,8 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                     emit_aarch64_load(
                         code,
                         Gpr::X0,
-                        GprOrSp::Sp,
-                        sp_off + 16,
+                        frame_reg(ra),
+                        frame_off(ra, sp_off, 16),
                         ir::Type::I64,
                         None,
                     );
@@ -396,8 +396,8 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                     emit_aarch64_load(
                         code,
                         Gpr::X0,
-                        GprOrSp::Sp,
-                        sp_off + 16,
+                        frame_reg(ra),
+                        frame_off(ra, sp_off, 16),
                         ir::Type::I64,
                         None,
                     );

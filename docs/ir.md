@@ -98,7 +98,7 @@ Instructions returning two values (`DivRemS/U`, `AddOvfS/U`, `SubOvfS/U`, `MulOv
 
 ## 5. `.obs` Textual Grammar
 
-`.obs` text is human-readable and round-trips through `Display` (`crates/ir/src/fmt.rs`) and the `#![no_std]` parser (`crates/ir/src/parse/mod.rs`). Comments begin with `;` or `//` outside string literals and extend to end of line.
+`.obs` text is human-readable and round-trips through `Display` (`crates/ir/src/fmt/`) and the `#![no_std]` parser (`crates/ir/src/parse/mod.rs`). Comments begin with `;` or `//` outside string literals and extend to end of line.
 
 ```ebnf
 module        ::= module_hdr? target_hdr? top_decl* ;
@@ -108,30 +108,54 @@ target_hdr    ::= "target" ( target_triple | target_kv ("," target_kv)* ) ;
 target_triple ::= "x86_64-linux" | "x86_64-unknown-linux-gnu"
                 | "x86_64-macos" | "x86_64-apple-darwin"
                 | "x86_64-windows" | "x86_64-pc-windows-msvc"
+                | "x86_64-android" | "x86_64-linux-android"
                 | "aarch64-linux" | "aarch64-unknown-linux-gnu"
                 | "aarch64-macos" | "aarch64-apple-darwin" | "arm64-macos" | "arm64-apple-darwin"
-                | "aarch64-windows" | "aarch64-pc-windows-msvc" ;
-target_kv     ::= ("arch" "=" ident) | ("os" "=" ident) | ("abi" "=" ident) ;
+                | "aarch64-windows" | "aarch64-pc-windows-msvc"
+                | "aarch64-android" | "aarch64-linux-android"
+                | "systemz-linux" | "s390x-linux" | "s390x-unknown-linux-gnu"
+                | "m68k-bare" | "m68k-none" | "m68k-unknown-none-elf"
+                | "riscv64-linux" | "riscv64gc-unknown-linux-gnu"
+                | "wasm32-wasi" | "wasm32-wasip1"
+                | nvptx64_triple | air64_triple ;
+target_kv     ::= "arch" "=" arch_name | "os" "=" ident | "abi" "=" ident
+                | "tls" "=" "emulated" | "gpu" "=" "sm_" uint
+                | ("os_version" | "ptx") "=" uint "." uint ;
+arch_name     ::= any `Arch::as_str` name (`x86_64`, `x86`, `aarch64`, `systemz`, `m68k`, `riscv64`, `wasm32`, …)
+                | "x86_32" | "arm64" | "s390x" ;            (* aliases *)
 
-top_decl      ::= const_decl | global_decl | tls_decl | extern_fn | func_def ;
+top_decl      ::= global_asm | const_decl | global_decl | tls_decl | extern_fn | func_def ;
 
-const_decl    ::= "const" "@" ident ":" "[" uint "x" "i8" "]" ("=" string_lit)? ("," "align" "=" uint)? ;
-global_decl   ::= "global" "@" ident ":" type ("=" int_lit)? ("," "align" "=" uint)? ;
-tls_decl      ::= "tls" "@" ident ":" ( "[" uint "x" "i8" "]" | type ("=" int_lit)? ) ("," "align" "=" uint)? ;
+global_asm    ::= "global_asm" string_lit ;
+const_decl    ::= "const" "@" ident ":" "[" uint "x" "i8" "]" data_init? data_attrs ;
+global_decl   ::= "global" linkage? "readonly"? "@" ident ":"
+                  ( "[" uint "x" "i8" "]" data_init? | type "=" int_lit ) data_attrs ;
+tls_decl      ::= "tls" linkage? "@" ident ":"
+                  ( "[" uint "x" "i8" "]" data_init? | type "=" int_lit ) data_attrs ;
+data_init     ::= "=" ( string_lit | "x" '"' hex_byte* '"' ) ;    (* omitted when all bytes are zero *)
+data_attrs    ::= ("," "align" "=" uint)? ("," data_attr)* ;
+data_attr     ::= "reloc(" uint "," "@" ident ("," int_lit)? ")"   (* pointer to a symbol at a byte offset *)
+                | "section(" string_lit ")" | "used" | "hidden" | "protected"
+                | "fn_const(" uint "," type ")" | "space(" ident ")" ;
 
-extern_fn     ::= "extern" call_conv? "fn" "@" ident "(" ext_params? ")" ret_spec? ;
-ext_params    ::= typed_param ("," typed_param)* ("," "...")? | "..." ;
+extern_fn     ::= "extern" call_conv? "fn" "@" ident "(" ext_params? ")" ret_spec? arg_ext? ;
+ext_params    ::= param ("," param)* ("," "...")? | "..." ;
 
-func_def      ::= linkage fn_attr* "fn" "@" ident "(" fn_params? ")" ret_spec? "{" block+ "}" ;
+func_def      ::= linkage fn_attr* "fn" "@" ident "(" fn_params? ")" ret_spec? arg_ext? "{" block+ "}" ;
 linkage       ::= "local" | "export" | "extern" | "weak" ;
 call_conv     ::= "cc(c)" | "cc(cold)" | "cc(preserve)" ;
 fn_attr       ::= call_conv | "inline(hint)" | "inline(always)" | "inline(never)"
+                | "opt(none)" | "opt(size)" | "opt(minsize)" | "opt(speed)"
                 | "cold" | "noreturn" | "no_prologue" | "variadic" | "align(" uint ")" ;
-fn_params     ::= typed_param ("," typed_param)* ;
-typed_param   ::= "%" ident ":" type ;
+fn_params     ::= param ("," param)* ;
+param         ::= "%" ident ":" type param_attr* ;
+param_attr    ::= "byval(" uint "," uint ")"   (* a `ptr` to an aggregate of (size, align) passed by value *)
+                | arg_ext ;
+arg_ext       ::= "sext" | "zext" ;           (* narrow integers widened by the caller (or callee, for returns) *)
 ret_spec      ::= "->" ( type | "(" type ("," type)* ")" ) ;
 
-block         ::= ident ( "(" fn_params ")" )? ":" inst* ;
+block         ::= ident ( "(" block_params ")" )? ":" inst* ;
+block_params  ::= "%" ident ":" type ("," "%" ident ":" type)* ;
 
 inst          ::= ( lhs "=" )? op_expr ;
 lhs           ::= "%" ident ( "," "%" ident )? ;
@@ -139,6 +163,21 @@ lhs           ::= "%" ident ( "," "%" ident )? ;
 type          ::= "void" | "i1" | "i8" | "i16" | "i32" | "i64" | "i128"
                 | "f32" | "f64" | "ptr" | "v128" ;
 ```
+
+A few instruction forms worth spelling out:
+
+| Form | Meaning |
+|---|---|
+| `%r = call @f(%a, %b) -> i64` | Arguments take their `byval`/`sext`/`zext` attributes from `@f`'s declaration. |
+| `%c = f64.cmp.<cc> %a, %b` | Float compare; `<cc>` is `eq`, `ne`, `lt`, `le`, `gt`, `ge` (ordered), `ord` or `uno`. |
+| `mem.copy %dst, %src, %len` / `mem.move %dst, %src, %len` | `mem.move` allows the two ranges to overlap; `mem.copy` does not. |
+| `va.start %ap` / `%x = i64.va.arg %ap` / `va.end %ap` | Variable arguments in a `variadic` function; `%ap` points at a `va_list`-sized slot. |
+
+**ABI notes.**
+- `byval(size, align)` follows each target's C ABI.
+  - On x86-64 SysV, the caller copies the aggregate into its stack argument area.
+  - On AArch64 (AAPCS64, Apple, Windows), an aggregate over 16 bytes goes as a pointer to a copy the caller makes. Smaller ones are copied into the stack argument area.
+- The JIT has no loader for native thread-local storage. Code it runs must use `tls=emulated`, and the JIT provides `__emutls_get_address` itself. `obsidian run` sets this automatically.
 
 ### Complete `.obs` Example
 

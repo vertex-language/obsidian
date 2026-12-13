@@ -27,6 +27,23 @@ pub(super) fn fmt_return_types(f: &mut fmt::Formatter<'_>, returns: &[Type]) -> 
     }
 }
 
+/// ` byval(size, align)`, ` sext`, ` zext`: a parameter's ABI attributes, if any.
+pub(super) fn fmt_param_attr(f: &mut fmt::Formatter<'_>, a: crate::meta::ParamAttr) -> fmt::Result {
+    if a.byval_size > 0 {
+        write!(f, " byval({}, {})", a.byval_size, a.byval_align)?;
+    }
+    fmt_ext(f, a.ext)
+}
+
+/// ` sext` or ` zext`.
+pub(super) fn fmt_ext(f: &mut fmt::Formatter<'_>, ext: crate::meta::ArgExt) -> fmt::Result {
+    match ext {
+        crate::meta::ArgExt::None => Ok(()),
+        crate::meta::ArgExt::Sext => f.write_str(" sext"),
+        crate::meta::ArgExt::Zext => f.write_str(" zext"),
+    }
+}
+
 pub(super) fn fmt_escaped_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
     for ch in s.chars() {
         match ch {
@@ -114,6 +131,14 @@ impl Function {
         if self.attrs.no_prologue {
             f.write_str(" no_prologue")?;
         }
+        if self.attrs.variadic {
+            f.write_str(" variadic")?;
+        }
+        if let Some(sec) = &self.attrs.section {
+            f.write_str(" section(\"")?;
+            fmt_escaped_str(f, sec)?;
+            f.write_str("\")")?;
+        }
         if self.attrs.align > 0 {
             write!(f, " align({})", self.attrs.align)?;
         }
@@ -158,6 +183,7 @@ impl Function {
                 }
                 _ => {
                     write!(f, "%v{}: {}", val.0, ty.as_str())?;
+                    fmt_param_attr(f, self.param_attr(i))?;
                 }
             }
         }
@@ -183,6 +209,7 @@ impl Function {
             }
         } else {
             fmt_return_types(f, &self.return_types)?;
+            fmt_ext(f, self.attrs.ret_ext)?;
         }
         f.write_str(" {\n")?;
 

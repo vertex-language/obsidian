@@ -117,7 +117,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                 } else if let Some(sp_off) = ra.spill_sp_offset(len_val) {
                     emit(
                         code,
-                        encode::mov64_rm(Gpr::Rcx, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 16)),
+                        encode::mov64_rm(Gpr::Rcx, frame_mem(ra, sp_off, 16)),
                     );
                 }
                 emit(code, encode::test64_rr(Gpr::Rcx, Gpr::Rcx));
@@ -190,7 +190,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                     }
                 }
                 let (dst_base, base_off) = if func.insts[dst_val.index()].op == ir::Opcode::StackSlot {
-                    (Gpr::Rsp, ra.stack_slot_sp_offset(dst_val).unwrap_or(0))
+                    frame_base_disp(ra, ra.stack_slot_sp_offset(dst_val).unwrap_or(0), 0)
                 } else {
                     let r = load_val_gpr(code, func, ra, dst_val, Gpr::R10);
                     (r, 0)
@@ -276,7 +276,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                 } else if let Some(sp_off) = ra.spill_sp_offset(len_val) {
                     emit(
                         code,
-                        encode::mov64_rm(Gpr::Rcx, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 8)),
+                        encode::mov64_rm(Gpr::Rcx, frame_mem(ra, sp_off, 8)),
                     );
                 }
                 emit(code, encode::test64_rr(Gpr::Rcx, Gpr::Rcx));

@@ -27,6 +27,6 @@ export fn @tail_ind_sum(%v0: i64) -> i64 {
 entry:
     %v1 = ptr.sym @tail_sum
     %v2 = i64.const 0
-    %v3 = call @tail_ind(%v1, %v0, %v2)
+    %v3 = call @tail_ind(%v1, %v0, %v2) -> i64
     ret %v3
 }

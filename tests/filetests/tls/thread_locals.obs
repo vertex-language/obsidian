@@ -4,7 +4,7 @@
 ; run: @bump(10) == 1017
 module @thread_locals
 
-tls @TL_COUNTER: [8 x i8], align=8
+tls export @TL_COUNTER: [8 x i8] = x"e803000000000000", align=8
 tls @TL_ZERO: [8 x i8], align=8
 
 export fn @bump(%v0: i64) -> i64 {

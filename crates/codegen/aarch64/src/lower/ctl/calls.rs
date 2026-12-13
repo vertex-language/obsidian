@@ -75,32 +75,36 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 &ret_types,
             );
 
+            // `byval` arguments over 16 bytes go as pointers to copies, which live just
+            // above the outgoing stack arguments (the frame reserves the room).
+            let mut byval_copies: Vec<Option<i32>> = vec![None; fixed_count];
+            {
+                let var_bytes = if is_darwin_variadic { ((call_args.len() - fixed_count) * 8) as u32 } else { 0 };
+                let mut off = ((call_abi.stack_arg_bytes + var_bytes + 15) & !15) as i32;
+                for (i, a) in fixed_attrs.iter().enumerate().take(fixed_count) {
+                    if a.is_byval() && a.byval_size > 16 {
+                        byval_copies[i] = Some(off);
+                        off += ((a.byval_size + 15) & !15) as i32;
+                    }
+                }
+            }
+
             // 1. Store any outgoing stack arguments (`ArgLoc::Stack`) and `byval(size, align)` aggregates at `[SP + offset]`:
             for (arg_i, &arg_val) in call_args[..fixed_count].iter().enumerate() {
+                if let Some(copy_off) = byval_copies[arg_i] {
+                    let src_ptr = load_val_gpr(code, func, ra, arg_val, Gpr::X16);
+                    copy_to_sp(code, src_ptr, copy_off, fixed_attrs[arg_i].byval_size);
+                    if let obsidian_abi::ArgLoc::Stack { offset, .. } = call_abi.params[arg_i] {
+                        emit_base_plus_offset(code, Gpr::X17, GprOrSp::Sp, copy_off);
+                        emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset, ir::Type::Ptr);
+                    }
+                    continue;
+                }
                 if let obsidian_abi::ArgLoc::Stack { offset, size, .. } = call_abi.params[arg_i] {
                     if size == 0 {
                         let byval_size = fixed_attrs.get(arg_i).map(|a| a.byval_size).unwrap_or(8);
                         let src_ptr = load_val_gpr(code, func, ra, arg_val, Gpr::X16);
-                        let mut copied = 0u32;
-                        while copied + 8 <= byval_size {
-                            emit_aarch64_load(code, Gpr::X17, GprOrSp::Gpr(src_ptr), copied as i32, ir::Type::I64, None);
-                            emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset + (copied as i32), ir::Type::I64);
-                            copied += 8;
-                        }
-                        if copied + 4 <= byval_size {
-                            emit_aarch64_load(code, Gpr::X17, GprOrSp::Gpr(src_ptr), copied as i32, ir::Type::I32, None);
-                            emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset + (copied as i32), ir::Type::I32);
-                            copied += 4;
-                        }
-                        if copied + 2 <= byval_size {
-                            emit_aarch64_load(code, Gpr::X17, GprOrSp::Gpr(src_ptr), copied as i32, ir::Type::I16, None);
-                            emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset + (copied as i32), ir::Type::I16);
-                            copied += 2;
-                        }
-                        if copied < byval_size {
-                            emit_aarch64_load(code, Gpr::X17, GprOrSp::Gpr(src_ptr), copied as i32, ir::Type::I8, None);
-                            emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset + (copied as i32), ir::Type::I8);
-                        }
+                        copy_to_sp(code, src_ptr, offset, byval_size);
                         continue;
                     }
                     if arg_types[arg_i] == ir::Type::I128 {
@@ -355,6 +359,13 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 }
             }
 
+            // 4b. Point the registers of large `byval` arguments at their copies:
+            for (arg_i, copy) in byval_copies.iter().enumerate() {
+                if let (Some(copy_off), Some(r)) = (*copy, call_abi.params[arg_i].as_aarch64_gpr()) {
+                    emit_base_plus_offset(code, r, GprOrSp::Sp, copy_off);
+                }
+            }
+
             // 5. Emit direct (`BL`) or indirect (`BLR X17`) call:
             let call_start = code.len() as u32;
             if indirect_callee.is_some() {
@@ -480,14 +491,14 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     let mut saved1_spilled = false;
                     if let Some(r0) = ret_loc0.as_aarch64_gpr() {
                         if let Some(sp_off0) = ra.spill_sp_offset(inst_val) {
-                            emit_aarch64_store(code, r0, GprOrSp::Sp, sp_off0, node.ty);
+                            emit_aarch64_store(code, r0, frame_reg(ra), frame_off(ra, sp_off0, 0), node.ty);
                             saved0_spilled = true;
                         }
                     }
                     if let Some(r1) = ret_loc1.as_aarch64_gpr() {
                         if let Some(sp_off1) = ra.spill_sp_offset(res2_val) {
                             let ty2 = func.insts[res2_val.index()].ty;
-                            emit_aarch64_store(code, r1, GprOrSp::Sp, sp_off1, ty2);
+                            emit_aarch64_store(code, r1, frame_reg(ra), frame_off(ra, sp_off1, 0), ty2);
                             saved1_spilled = true;
                         }
                     }
@@ -616,10 +627,10 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                     emit_materialize_const(code, Gpr::X16, func.const_bits(arg_val).unwrap_or(0));
                     Gpr::X16
                 } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                    emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + total_pushed_bytes, ir::Type::I64, None);
+                    emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, total_pushed_bytes), ir::Type::I64, None);
                     Gpr::X16
                 } else if let Some(slot_off) = ra.stack_slot_sp_offset(arg_val) {
-                    emit_base_plus_offset(code, Gpr::X16, GprOrSp::Sp, slot_off + total_pushed_bytes);
+                    emit_base_plus_offset(code, Gpr::X16, frame_reg(ra), frame_off(ra, slot_off, total_pushed_bytes));
                     Gpr::X16
                 } else {
                     emit_materialize_const(code, Gpr::X16, 0);
@@ -632,7 +643,7 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 let r = if let Some(reg) = ra.loc(callee_val).as_aarch64_gpr() {
                     reg
                 } else if let Some(sp_off) = ra.spill_sp_offset(callee_val) {
-                    emit_aarch64_load(code, Gpr::X16, GprOrSp::Sp, sp_off + total_pushed_bytes, ir::Type::Ptr, None);
+                    emit_aarch64_load(code, Gpr::X16, frame_reg(ra), frame_off(ra, sp_off, total_pushed_bytes), ir::Type::Ptr, None);
                     Gpr::X16
                 } else {
                     emit_materialize_const(code, Gpr::X16, 0);
@@ -646,7 +657,7 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 let src_v = if let Some(v) = ra.loc(arg_val).as_aarch64_vec() {
                     v
                 } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                    emit_aarch64_fp_load(code, VecReg::V16, GprOrSp::Sp, sp_off + total_pushed_bytes, ty);
+                    emit_aarch64_fp_load(code, VecReg::V16, frame_reg(ra), frame_off(ra, sp_off, total_pushed_bytes), ty);
                     VecReg::V16
                 } else {
                     load_val_vec(code, func, ra, arg_val, VecReg::V16, Gpr::X16)
@@ -725,5 +736,17 @@ pub(super) fn lower_call(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
 
 
         _ => unreachable!(),
+    }
+}
+
+/// Copies `size` bytes from `[src_ptr]` to `[SP + offset]` through `X17`.
+fn copy_to_sp(code: &mut Vec<u8>, src_ptr: Gpr, offset: i32, size: u32) {
+    let mut copied = 0u32;
+    for (step, ty) in [(8u32, ir::Type::I64), (4, ir::Type::I32), (2, ir::Type::I16), (1, ir::Type::I8)] {
+        while copied + step <= size && (step == 8 || size - copied < 2 * step) {
+            emit_aarch64_load(code, Gpr::X17, GprOrSp::Gpr(src_ptr), copied as i32, ty, None);
+            emit_aarch64_store(code, Gpr::X17, GprOrSp::Sp, offset + copied as i32, ty);
+            copied += step;
+        }
     }
 }

@@ -526,6 +526,8 @@ fn main() {
         }
         "run" => {
             module.target = host_target();
+            // The JIT has no loader to set up native TLS; it provides `__emutls_get_address`.
+            module.target.tls_model = ir::TlsModel::Emulated;
             if opt_level != opt::OptLevel::None {
                 opt::optimize_module(&mut module, opt_level);
             }

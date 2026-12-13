@@ -5,7 +5,7 @@
 ; run: @step(0) == 19
 module @data_globals
 
-const @BASE_VAL: [8 x i8], align=8
+const @BASE_VAL: [8 x i8] = x"0500000000000000", align=8
 global @HIT_COUNT: i64 = 0, align=8
 
 local fn @triple_plus_one(%v0: i64) -> i64 {
@@ -37,11 +37,11 @@ pos:
 
 export fn @step(%v0: i64) -> i64 {
 entry:
-    %v1 = call @clamp_nonneg(%v0)
+    %v1 = call @clamp_nonneg(%v0) -> i64
     %v2 = ptr.sym @BASE_VAL
     %v3 = i64.load %v2
     %v4 = i64.add %v1, %v3
-    %v5 = call @triple_plus_one(%v4)
+    %v5 = call @triple_plus_one(%v4) -> i64
     %v6 = ptr.sym @HIT_COUNT
     %v7 = i64.load %v6
     %v8 = i64.add %v7, 1

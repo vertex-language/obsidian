@@ -405,7 +405,7 @@ pub(in crate::lower) fn lower_ctl(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
             // Epilogue: restore `RSP`, pop callee-saved registers in reverse, and `ret`!
             if !func.attrs.no_prologue {
                 if has_dyn_alloc {
-                    emit(code, encode::mov64_rr(Gpr::Rsp, Gpr::Rbp));
+                    restore_sp_from_fp(code, ra);
                 }
                 for (vi, &xmm) in saved_vecs.iter().enumerate() {
                     let sp_off =
@@ -430,6 +430,63 @@ pub(in crate::lower) fn lower_ctl(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
         }
 
 
+        ir::Opcode::VaStart if ra.va_save_local_offset.is_some() => {
+            // System V `va_list`: { u32 gp_offset, u32 fp_offset, ptr overflow_arg_area, ptr reg_save_area }.
+            let (mut gp, mut fp) = (0i32, 0i32);
+            for loc in &ra.abi.params {
+                match *loc {
+                    obsidian_abi::ArgLoc::Reg { bank: obsidian_abi::RegBank::Gpr, .. } => gp += 1,
+                    obsidian_abi::ArgLoc::RegPair { bank: obsidian_abi::RegBank::Gpr, .. } => gp += 2,
+                    obsidian_abi::ArgLoc::Reg { .. } | obsidian_abi::ArgLoc::RegPair { .. } => fp += 1,
+                    obsidian_abi::ArgLoc::Stack { .. } => {}
+                }
+            }
+            let ap_ptr = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R11);
+            emit(code, encode::mov32_ri(Gpr::R10, gp.min(6) * 8));
+            emit(code, encode::mov32_mr(MemoryOperand::base_disp(ap_ptr, 0), Gpr::R10));
+            emit(code, encode::mov32_ri(Gpr::R10, 48 + fp.min(8) * 16));
+            emit(code, encode::mov32_mr(MemoryOperand::base_disp(ap_ptr, 4), Gpr::R10));
+            let overflow = ra.incoming_arg_sp_offset(ra.abi.stack_arg_bytes as i32);
+            emit(code, encode::lea64(Gpr::R10, frame_mem(ra, overflow, 0)));
+            emit(code, encode::mov64_mr(MemoryOperand::base_disp(ap_ptr, 8), Gpr::R10));
+            let save = ra.sp_offset_for_local(ra.va_save_local_offset.unwrap_or(0));
+            emit(code, encode::lea64(Gpr::R10, frame_mem(ra, save, 0)));
+            emit(code, encode::mov64_mr(MemoryOperand::base_disp(ap_ptr, 16), Gpr::R10));
+        }
+
+        ir::Opcode::VaArg if ra.va_save_local_offset.is_some() => {
+            let ap = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R11);
+            // Leaves the argument's address in R10.
+            match node.ty {
+                ir::Type::F32 | ir::Type::F64 => sysv_va_arg_addr(code, ap, 4, 160, 16, 8, false),
+                ir::Type::V128 => sysv_va_arg_addr(code, ap, 4, 160, 16, 16, true),
+                ir::Type::I128 => sysv_va_arg_addr(code, ap, 0, 32, 16, 16, true),
+                _ => sysv_va_arg_addr(code, ap, 0, 40, 8, 8, false),
+            }
+            let mem = MemoryOperand::base_disp(Gpr::R10, 0);
+            match node.ty {
+                ir::Type::F32 | ir::Type::F64 | ir::Type::V128 => {
+                    let dst = dst_xmm(ra, inst_val, fp_scratch0);
+                    match node.ty {
+                        ir::Type::F32 => emit(code, encode::movss_rm(dst, mem)),
+                        ir::Type::V128 => emit(code, encode::movdqu_rm(dst, mem)),
+                        _ => emit(code, encode::movsd_rm(dst, mem)),
+                    }
+                    commit_dst_xmm(code, func, ra, inst_val, dst);
+                }
+                ir::Type::I128 => {
+                    emit(code, encode::mov64_rm(Gpr::R11, MemoryOperand::base_disp(Gpr::R10, 8)));
+                    emit(code, encode::mov64_rm(Gpr::R10, mem));
+                    commit_i128_pair(code, ra, inst_val, Gpr::R10, Gpr::R11);
+                }
+                _ => {
+                    let dst = dst_gpr(ra, inst_val, Gpr::R10);
+                    emit(code, encode::mov64_rm(dst, mem));
+                    commit_dst_gpr(code, ra, inst_val, dst);
+                }
+            }
+        }
+
         ir::Opcode::VaStart => {
             let ap_ptr = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R11);
             let caller_off = if target.os == ir::Os::Windows {
@@ -438,7 +495,7 @@ pub(in crate::lower) fn lower_ctl(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
                 ra.abi.stack_arg_bytes as i32
             };
             let var_sp_off = ra.incoming_arg_sp_offset(caller_off);
-            emit(code, encode::lea64(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, var_sp_off)));
+            emit(code, encode::lea64(Gpr::R10, frame_mem(ra, var_sp_off, 0)));
             emit(code, encode::mov64_mr(MemoryOperand::base_disp(ap_ptr, 0), Gpr::R10));
         }
 
@@ -496,4 +553,33 @@ pub(in crate::lower) fn lower_ctl(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
         _ => unreachable!("unexpected opcode in lower_ctl"),
 
     }
+}
+
+/// System V `va_arg`: computes the next argument's address into R10 and advances the `va_list`
+/// at `[ap]`. The argument comes from the register save area while the offset field at
+/// `[ap + field]` is at most `last` (it then grows by `reg_step`), else from the overflow area
+/// (which grows by `stack_step`, after rounding up to 16 if `align16`).
+fn sysv_va_arg_addr(code: &mut Vec<u8>, ap: Gpr, field: i32, last: i32, reg_step: i32, stack_step: i32, align16: bool) {
+    emit(code, encode::mov32_rm(Gpr::R10, MemoryOperand::base_disp(ap, field)));
+    emit(code, encode::cmp32_ri(Gpr::R10, last));
+    let ja_pos = code.len();
+    emit(code, encode::jcc_rel8(CondCode::A, 0));
+    // From the register save area:
+    emit(code, encode::add64_ri(Gpr::R10, reg_step));
+    emit(code, encode::mov32_mr(MemoryOperand::base_disp(ap, field), Gpr::R10));
+    emit(code, encode::sub64_ri(Gpr::R10, reg_step));
+    emit(code, encode::add64_rm(Gpr::R10, MemoryOperand::base_disp(ap, 16)));
+    let jmp_pos = code.len();
+    emit(code, encode::jmp_rel8(0));
+    // From the overflow area on the stack:
+    code[ja_pos + 1] = (code.len() - (ja_pos + 2)) as u8;
+    emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(ap, 8)));
+    if align16 {
+        emit(code, encode::add64_ri(Gpr::R10, 15));
+        emit(code, encode::and64_ri(Gpr::R10, -16));
+    }
+    emit(code, encode::add64_ri(Gpr::R10, stack_step));
+    emit(code, encode::mov64_mr(MemoryOperand::base_disp(ap, 8), Gpr::R10));
+    emit(code, encode::sub64_ri(Gpr::R10, stack_step));
+    code[jmp_pos + 1] = (code.len() - (jmp_pos + 2)) as u8;
 }

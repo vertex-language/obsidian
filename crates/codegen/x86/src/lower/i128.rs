@@ -72,8 +72,8 @@ pub(super) fn load_i128_half_shifted(
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        let off = sp_off + sp_shift + if is_hi { 8 } else { 0 };
-        emit(code, encode::mov64_rm(scratch, MemoryOperand::base_disp(Gpr::Rsp, off)));
+        let off = sp_off + if is_hi { 8 } else { 0 };
+        emit(code, encode::mov64_rm(scratch, frame_mem(ra, off, sp_shift)));
         return scratch;
     }
     emit(code, encode::movabs64_ri64(scratch, 0));
@@ -94,7 +94,7 @@ pub(super) fn store_i128_half(
         }
     } else if let Some(sp_off) = ra.spill_sp_offset(val) {
         let off = sp_off + if is_hi { 8 } else { 0 };
-        emit(code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, off), src));
+        emit(code, encode::mov64_mr(frame_mem(ra, off, 0), src));
     }
 }
 
@@ -137,8 +137,8 @@ pub(super) fn commit_i128_pair_shifted(
             }
         }
     } else if let Some(sp_off) = ra.spill_sp_offset(val) {
-        emit(code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift), src_lo));
-        emit(code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift + 8), src_hi));
+        emit(code, encode::mov64_mr(frame_mem(ra, sp_off, sp_shift), src_lo));
+        emit(code, encode::mov64_mr(frame_mem(ra, sp_off + 8, sp_shift), src_hi));
     }
 }
 
@@ -169,7 +169,7 @@ pub(super) fn emit_i128_inst(
             let ptr_val = ir::Value(node.args[0]);
             let off = node.aux16 as i32;
             let (base, eff_off) = if func.insts[ptr_val.index()].op == ir::Opcode::StackSlot {
-                (Gpr::Rsp, ra.stack_slot_sp_offset(ptr_val).unwrap_or(0) + off)
+                frame_base_disp(ra, ra.stack_slot_sp_offset(ptr_val).unwrap_or(0) + off, 0)
             } else {
                 let p = load_val_gpr(code, func, ra, ptr_val, Gpr::R11);
                 (p, off)
@@ -196,7 +196,7 @@ pub(super) fn emit_i128_inst(
             let val = ir::Value(node.args[1]);
             let off = node.aux16 as i32;
             let (base, eff_off) = if func.insts[ptr_val.index()].op == ir::Opcode::StackSlot {
-                (Gpr::Rsp, ra.stack_slot_sp_offset(ptr_val).unwrap_or(0) + off)
+                frame_base_disp(ra, ra.stack_slot_sp_offset(ptr_val).unwrap_or(0) + off, 0)
             } else {
                 let p = load_val_gpr(code, func, ra, ptr_val, Gpr::R11);
                 if p != Gpr::R11 {
@@ -330,7 +330,7 @@ pub(super) fn emit_i128_inst(
                     emit_materialize_const(code, Gpr::R10, func.const_bits(sv).unwrap_or(0) as i64);
                     Gpr::R10
                 } else if let Some(sp_off) = ra.spill_sp_offset(sv) {
-                    emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 16)));
+                    emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, 16)));
                     Gpr::R10
                 } else {
                     emit(code, encode::xor32_rr(Gpr::R10, Gpr::R10));

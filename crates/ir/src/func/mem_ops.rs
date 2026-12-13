@@ -217,6 +217,24 @@ impl Function {
         });
     }
 
+    /// Emits overlap-safe `mem.move %dst, %src, len_bytes` with a constant byte count (`0..=65535`).
+    pub fn mem_move_imm(&mut self, dst: Value, src: Value, len_bytes: u16) {
+        if len_bytes == 0 {
+            return;
+        }
+        self.bump_use(dst);
+        self.bump_use(src);
+        self.push_node(InstNode {
+            op: Opcode::MemCopy,
+            ty: Type::Void,
+            subop: 1,
+            flags: InstFlags::INLINE_IMM1,
+            use_count: 0,
+            aux16: len_bytes as i16,
+            args: [dst.0, src.0],
+        });
+    }
+
     /// Emits `mem.fill %dst, %byte_val, %len`.
     pub fn mem_fill(&mut self, dst: Value, byte_val: Value, len: Value) {
         self.bump_use(dst);

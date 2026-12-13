@@ -105,7 +105,7 @@ pub(super) fn resolve_mem_operand(
     let ptr_node = func.insts[ptr_val.index()];
     if ptr_node.op == ir::Opcode::StackSlot {
         let sp_off = ra.stack_slot_sp_offset(ptr_val).unwrap_or(0);
-        return MemoryOperand::base_disp(Gpr::Rsp, sp_off + offset);
+        return frame_mem(ra, sp_off + offset, 0);
     }
     if ptr_node.op == ir::Opcode::PtrAdd {
         let base_val = ir::Value(ptr_node.args[0]);
@@ -113,7 +113,7 @@ pub(super) fn resolve_mem_operand(
 
         if ptr_node.has_inline_imm1() && base_is_slot {
             let sp_off = ra.stack_slot_sp_offset(base_val).unwrap_or(0);
-            return MemoryOperand::base_disp(Gpr::Rsp, sp_off + ptr_node.inline_imm1() + offset);
+            return frame_mem(ra, sp_off + ptr_node.inline_imm1() + offset, 0);
         }
         if folded[ptr_val.index()] {
             if ptr_node.has_inline_imm1() {
@@ -122,7 +122,7 @@ pub(super) fn resolve_mem_operand(
             }
 
             let (base_reg, base_off) = if base_is_slot {
-                (Gpr::Rsp, ra.stack_slot_sp_offset(base_val).unwrap_or(0) + offset)
+                frame_base_disp(ra, ra.stack_slot_sp_offset(base_val).unwrap_or(0) + offset, 0)
             } else {
                 (load_val_gpr(code, func, ra, base_val, Gpr::R10), offset)
             };
@@ -428,7 +428,7 @@ pub(super) fn emit_block_arg_moves(
                 emit(code, encode::xorps_rr(fp_scratch0, fp_scratch0));
                 fp_scratch0
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + cur_shift);
+                let mem = frame_mem(ra, sp_off, cur_shift);
                 emit(code, encode::movdqu_rm(fp_scratch0, mem));
                 fp_scratch0
             } else {
@@ -448,7 +448,7 @@ pub(super) fn emit_block_arg_moves(
                 let bits = func.const_bits(arg_val).unwrap_or(0) as i64;
                 emit_materialize_const(code, Gpr::R10, bits);
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift);
+                let mem = frame_mem(ra, sp_off, sp_shift);
                 if ty == ir::Type::F32 {
                     emit(code, encode::mov32_rm(Gpr::R10, mem));
                 } else {
@@ -463,14 +463,14 @@ pub(super) fn emit_block_arg_moves(
                 r
             } else if func.insts[arg_val.index()].op == ir::Opcode::StackSlot {
                 let slot_off = ra.stack_slot_sp_offset(arg_val).unwrap_or(0);
-                emit(code, encode::lea64(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, slot_off + sp_shift)));
+                emit(code, encode::lea64(Gpr::R10, frame_mem(ra, slot_off, sp_shift)));
                 Gpr::R10
             } else if func.insts[arg_val.index()].op == ir::Opcode::Const {
                 let bits = func.const_bits(arg_val).unwrap_or(0) as i64;
                 emit_materialize_const(code, Gpr::R10, bits);
                 Gpr::R10
             } else if let Some(sp_off) = ra.spill_sp_offset(arg_val) {
-                emit(code, encode::mov64_rm(Gpr::R10, MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift)));
+                emit(code, encode::mov64_rm(Gpr::R10, frame_mem(ra, sp_off, sp_shift)));
                 Gpr::R10
             } else {
                 emit(code, encode::xor32_rr(Gpr::R10, Gpr::R10));
@@ -499,7 +499,7 @@ pub(super) fn emit_block_arg_moves(
                 emit(code, encode::movdqu_rm(fp_scratch0, MemoryOperand::base_disp(Gpr::Rsp, 0)));
                 emit(code, encode::add64_ri(Gpr::Rsp, 16));
                 if let Some(sp_off) = ra.spill_sp_offset(param_val) {
-                    let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift);
+                    let mem = frame_mem(ra, sp_off, sp_shift);
                     emit(code, encode::movdqu_mr(mem, fp_scratch0));
                 }
             }
@@ -510,7 +510,7 @@ pub(super) fn emit_block_arg_moves(
             if let Some(dst_xmm) = ra.loc(param_val).as_x86_simd() {
                 emit(code, encode::movq_xmm_r64(dst_xmm, Gpr::R10));
             } else if let Some(sp_off) = ra.spill_sp_offset(param_val) {
-                let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift);
+                let mem = frame_mem(ra, sp_off, sp_shift);
                 if ty == ir::Type::F32 {
                     emit(code, encode::mov32_mr(mem, Gpr::R10));
                 } else {
@@ -520,7 +520,7 @@ pub(super) fn emit_block_arg_moves(
         } else if let Some(dst_reg) = ra.loc(param_val).as_x86_gpr() {
             emit(code, encode::mov64_rr(dst_reg, Gpr::R10));
         } else if let Some(sp_off) = ra.spill_sp_offset(param_val) {
-            let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off + sp_shift);
+            let mem = frame_mem(ra, sp_off, sp_shift);
             emit(code, encode::mov64_mr(mem, Gpr::R10));
         }
     }
@@ -557,7 +557,7 @@ pub(super) fn load_val_xmm(
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off);
+        let mem = frame_mem(ra, sp_off, 0);
         match node.ty {
             ir::Type::F32 => emit(code, encode::movss_rm(scratch, mem)),
             ir::Type::V128 => emit(code, encode::movdqu_rm(scratch, mem)),
@@ -575,7 +575,7 @@ pub(super) fn commit_dst_xmm(
     src_reg: SimdReg,
 ) {
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off);
+        let mem = frame_mem(ra, sp_off, 0);
         match func.insts[val.index()].ty {
             ir::Type::F32 => emit(code, encode::movss_mr(mem, src_reg)),
             ir::Type::V128 => emit(code, encode::movdqu_mr(mem, src_reg)),
@@ -604,7 +604,7 @@ pub(super) fn load_val_gpr(
     if let Some(sp_off) = ra.byval_sp_offset(val) {
         emit(
             code,
-            encode::lea64(scratch, MemoryOperand::base_disp(Gpr::Rsp, sp_off)),
+            encode::lea64(scratch, frame_mem(ra, sp_off, 0)),
         );
         return scratch;
     }
@@ -613,7 +613,7 @@ pub(super) fn load_val_gpr(
         let sp_off = ra.stack_slot_sp_offset(val).unwrap_or(0);
         emit(
             code,
-            encode::lea64(scratch, MemoryOperand::base_disp(Gpr::Rsp, sp_off)),
+            encode::lea64(scratch, frame_mem(ra, sp_off, 0)),
         );
         return scratch;
     }
@@ -623,7 +623,7 @@ pub(super) fn load_val_gpr(
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off);
+        let mem = frame_mem(ra, sp_off, 0);
         match node.ty {
             ir::Type::I1 | ir::Type::I8 => emit(code, encode::movzx32_rm8(scratch, mem)),
             ir::Type::I16               => emit(code, encode::movzx32_rm16(scratch, mem)),
@@ -637,7 +637,7 @@ pub(super) fn load_val_gpr(
 /// If `val` was spilled to the stack (`ArgLoc::Stack`), stores `src_reg` into `val`'s spill slot.
 pub(super) fn commit_dst_gpr(code: &mut Vec<u8>, ra: &RegAllocResult, val: ir::Value, src_reg: Gpr) {
     if let Some(sp_off) = ra.spill_sp_offset(val) {
-        let mem = MemoryOperand::base_disp(Gpr::Rsp, sp_off);
+        let mem = frame_mem(ra, sp_off, 0);
         let size = match ra.loc(val) {
             obsidian_abi::ArgLoc::Stack { size, .. } => size,
             _ => 8,
@@ -721,3 +721,27 @@ pub(super) fn attach_module_call_attrs(
     }
 }
 
+
+/// Where a frame slot lives that is `sp_off` bytes above RSP as the prologue leaves it, now
+/// that `pushed` more bytes have been pushed: RSP-relative, except in a function with a dynamic
+/// allocation, whose RSP moves at run time; there it is RBP-relative (see `restore_sp_from_fp`).
+pub(super) fn frame_base_disp(ra: &RegAllocResult, sp_off: i32, pushed: i32) -> (Gpr, i32) {
+    if ra.has_dyn_alloc {
+        (Gpr::Rbp, sp_off - fp_to_sp_bytes(ra))
+    } else {
+        (Gpr::Rsp, sp_off + pushed)
+    }
+}
+
+/// [`frame_base_disp`] as a memory operand.
+pub(super) fn frame_mem(ra: &RegAllocResult, sp_off: i32, pushed: i32) -> MemoryOperand<Gpr> {
+    let (base, disp) = frame_base_disp(ra, sp_off, pushed);
+    MemoryOperand::base_disp(base, disp)
+}
+
+/// In a function with a frame pointer: how far RBP is above RSP as the prologue leaves it.
+/// RBP is pushed first and points at that push; the other callee-saved pushes and the fixed
+/// frame lie below it.
+pub(super) fn fp_to_sp_bytes(ra: &RegAllocResult) -> i32 {
+    (ra.frame.callee_saved_count.saturating_sub(1) as i32) * 8 + ra.frame.sp_sub_bytes as i32
+}

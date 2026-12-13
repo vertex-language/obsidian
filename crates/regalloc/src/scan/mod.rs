@@ -27,6 +27,13 @@ pub struct RegAllocResult {
     /// Byte offset inside the function's local/spill region where dirty callee-saved FP/SIMD registers
     /// are stored (`0` if `dirty_callee_saved_vec_mask == 0`).
     pub vec_save_local_offset: u32,
+    /// Local offset of the 176-byte register save area of a variadic x86-64 System V function:
+    /// RDI, RSI, RDX, RCX, R8, R9 at 0..48, then XMM0..XMM7 at 48..176. `va.start` points
+    /// the `va_list` at it. `None` for every other function.
+    pub va_save_local_offset: Option<u32>,
+    /// `true` if the function has a dynamic stack allocation (`stack.alloc_dyn`), which moves
+    /// the stack pointer at run time, so frame slots can't be addressed from it.
+    pub has_dyn_alloc: bool,
     /// Total stack frame bytes used by static `stack.slot`s plus register spill slots (and FP/SIMD save slots).
     pub local_and_spill_bytes: u32,
     /// `true` if the function makes zero calls (`Opcode::Call` / `CallIndirect`).
@@ -718,7 +725,17 @@ pub fn allocate_registers_with_folds(
                         &[],
                     );
                     let varargs_bytes = ((arg_types.len() - fixed_count) as u32) * 8;
-                    (fixed_abi.stack_arg_bytes + varargs_bytes + 15) & !15
+                    ((fixed_abi.stack_arg_bytes + varargs_bytes + 15) & !15)
+                        + obsidian_abi::aarch64::byval_copy_bytes(fixed_attrs)
+                } else if target.arch == Arch::AArch64 {
+                    let call_abi = AbiSig::compute_with_attrs(
+                        target,
+                        obsidian_ir::CallConv::C,
+                        &arg_types,
+                        call_attrs,
+                        &[],
+                    );
+                    ((call_abi.stack_arg_bytes + 15) & !15) + obsidian_abi::aarch64::byval_copy_bytes(call_attrs)
                 } else {
                     let call_abi = AbiSig::compute_with_attrs(
                         target,
@@ -746,6 +763,18 @@ pub fn allocate_registers_with_folds(
         0
     };
 
+    let va_save_local_offset = if func.attrs.variadic
+        && target.arch == Arch::X86_64
+        && target.os != obsidian_ir::Os::Windows
+    {
+        spill_offset = (spill_offset + 15) & !15;
+        let base = spill_offset;
+        spill_offset += 176;
+        Some(base)
+    } else {
+        None
+    };
+
     let has_pushed_ret = matches!(target.arch, Arch::X86_64 | Arch::X86_32 | Arch::M68k);
     let frame = FrameLayout::compute(
         &abi,
@@ -764,6 +793,8 @@ pub fn allocate_registers_with_folds(
         dirty_callee_saved_mask,
         dirty_callee_saved_vec_mask,
         vec_save_local_offset,
+        va_save_local_offset,
+        has_dyn_alloc,
         local_and_spill_bytes: spill_offset,
         is_leaf,
         frame,

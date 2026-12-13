@@ -19,6 +19,45 @@ impl Function {
         if node.has_aux_value() { self.aux_value(node).0 } else { node.aux16 as u16 as u32 }
     }
 
+    /// `(%v1, %v2 byval(16, 8), %v3 sext)`: the arguments, with any per-call ABI attributes.
+    /// A variadic call marks where its fixed arguments end: `(%v1, ..., %v2)`.
+    fn fmt_call_args(&self, f: &mut fmt::Formatter<'_>, call: Value, args: &[Value]) -> fmt::Result {
+        let attrs = self.call_param_attrs(call);
+        let node = self.insts[call.index()];
+        let fixed = (matches!(node.op, Opcode::Call | Opcode::CallIndirect) && node.subop & 0x80 != 0)
+            .then_some((node.subop & 0x7f) as usize);
+        if args.is_empty() && attrs.is_empty() && fixed.is_none() {
+            return Ok(());
+        }
+        f.write_char('(')?;
+        for (i, v) in args.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            if fixed == Some(i) {
+                f.write_str("..., ")?;
+            }
+            write!(f, "%v{}", v.0)?;
+            super::fmt_param_attr(f, attrs.get(i).copied().unwrap_or(crate::meta::ParamAttr::NONE))?;
+        }
+        if fixed.is_some_and(|n| n >= args.len()) {
+            f.write_str(if args.is_empty() { "..." } else { ", ..." })?;
+        }
+        f.write_char(')')
+    }
+
+    /// ` -> ty` or ` -> (ty, ty)` for a call with results.
+    fn fmt_call_results(&self, f: &mut fmt::Formatter<'_>, call: Value, node: &InstNode) -> fmt::Result {
+        if node.ty == Type::Void {
+            return Ok(());
+        }
+        let mut rts = alloc::vec![node.ty];
+        for extra in self.extra_result_values(call) {
+            rts.push(self.insts[extra.index()].ty);
+        }
+        fmt_return_types(f, &rts)
+    }
+
     pub(super) fn fmt_inst(
         &self,
         f: &mut fmt::Formatter<'_>,
@@ -108,6 +147,11 @@ impl Function {
                                 node.args[1]
                             )?;
                         }
+                    }
+                    Opcode::FCmp => {
+                        let cc = crate::opcode::FloatCC::from_raw(node.subop).unwrap_or(crate::opcode::FloatCC::Eq);
+                        let lhs_ty = self.insts[node.args[0] as usize].ty;
+                        write!(f, "{}.cmp.{} %v{}, %v{}", lhs_ty.as_str(), cc.as_str(), node.args[0], node.args[1])?;
                     }
                     Opcode::V128Splat
                     | Opcode::V128ExtractLane
@@ -344,14 +388,8 @@ impl Function {
                         } else {
                             write!(f, "call @sym{}", sym.0)?;
                         }
-                        fmt_block_args(f, args)?;
-                        if node.has_second_result() {
-                            let mut rts = alloc::vec![node.ty];
-                            for extra in self.extra_result_values(inst_val) {
-                                rts.push(self.insts[extra.index()].ty);
-                            }
-                            fmt_return_types(f, &rts)?;
-                        }
+                        self.fmt_call_args(f, inst_val, args)?;
+                        self.fmt_call_results(f, inst_val, node)?;
                     }
                     Opcode::MemPrefetch => write!(f, "mem.prefetch %v{}", node.args[0])?,
                     Opcode::FrameAddr => f.write_str("frame.addr")?,
@@ -365,23 +403,17 @@ impl Function {
                         } else {
                             write!(f, "tailcall @sym{}", sym.0)?;
                         }
-                        fmt_block_args(f, &self.value_lists[node.args[1] as usize])?;
+                        self.fmt_call_args(f, inst_val, &self.value_lists[node.args[1] as usize])?;
                     }
                     Opcode::TailCallIndirect => {
                         write!(f, "tailcall.indirect %v{}", node.args[0])?;
-                        fmt_block_args(f, &self.value_lists[node.args[1] as usize])?;
+                        self.fmt_call_args(f, inst_val, &self.value_lists[node.args[1] as usize])?;
                     }
                     Opcode::CallIndirect => {
                         let args = &self.value_lists[node.args[1] as usize];
                         write!(f, "call.indirect %v{}", node.args[0])?;
-                        fmt_block_args(f, args)?;
-                        if node.has_second_result() {
-                            let mut rts = alloc::vec![node.ty];
-                            for extra in self.extra_result_values(inst_val) {
-                                rts.push(self.insts[extra.index()].ty);
-                            }
-                            fmt_return_types(f, &rts)?;
-                        }
+                        self.fmt_call_args(f, inst_val, args)?;
+                        self.fmt_call_results(f, inst_val, node)?;
                     }
                     Opcode::CallUnwind => {
                         let u = &self.call_unwinds[node.args[1] as usize];
@@ -392,7 +424,7 @@ impl Function {
                         } else {
                             write!(f, "call.unwind @sym{}", u.sym.0)?;
                         }
-                        fmt_block_args(f, &u.args)?;
+                        self.fmt_call_args(f, inst_val, &u.args)?;
                         if node.has_second_result() {
                             f.write_str(" : (")?;
                             write!(f, "{}", node.ty.as_str())?;
@@ -400,7 +432,7 @@ impl Function {
                                 write!(f, ", {}", self.insts[extra.index()].ty.as_str())?;
                             }
                             f.write_char(')')?;
-                        } else if node.ty != Type::Void && node.ty != Type::I64 {
+                        } else if node.ty != Type::Void {
                             write!(f, " : {}", node.ty.as_str())?;
                         }
                         write!(f, " -> {}", self.blocks[u.normal_bb.index()].name)?;
@@ -420,33 +452,18 @@ impl Function {
                     Opcode::VaArg => {
                         write!(f, "{}.va.arg %v{}", node.ty.as_str(), node.args[0])?;
                     }
-                    Opcode::MemCopy => {
+                    Opcode::MemCopy | Opcode::MemFill => {
+                        let name = match (node.op, node.subop) {
+                            (Opcode::MemFill, _) => "mem.fill",
+                            (_, 0) => "mem.copy",
+                            _ => "mem.move",
+                        };
+                        let len = self.aux_shown(node);
                         if node.has_inline_imm1() {
-                            write!(
-                                f,
-                                "mem.copy %v{}, %v{}, {}",
-                                node.args[0],
-                                node.args[1],
-                                self.aux_shown(node)
-                            )?;
+                            write!(f, "{name} %v{}, %v{}, {}", node.args[0], node.args[1], len as u16)?;
                         } else {
-                            write!(
-                                f,
-                                "mem.copy %v{}, %v{}, %v{}",
-                                node.args[0],
-                                node.args[1],
-                                self.aux_shown(node)
-                            )?;
+                            write!(f, "{name} %v{}, %v{}, %v{len}", node.args[0], node.args[1])?;
                         }
-                    }
-                    Opcode::MemFill => {
-                        write!(
-                            f,
-                            "mem.fill %v{}, %v{}, %v{}",
-                            node.args[0],
-                            node.args[1],
-                            self.aux_shown(node)
-                        )?;
                     }
                     Opcode::Br => {
                         let target_bb = &self.blocks[node.args[0] as usize];

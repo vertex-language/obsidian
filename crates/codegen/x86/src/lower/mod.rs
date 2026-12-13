@@ -121,6 +121,15 @@ fn compile_function_with_info(
     }
 
     let has_dyn_alloc = func.insts.iter().any(|n| n.op == ir::Opcode::StackAllocDyn);
+    // A function with a dynamic allocation keeps RBP as its frame pointer (the allocator reserves
+    // it). RBP is pushed first and then pointed at that frame record (`push rbp; mov rbp, rsp`),
+    // so `[rbp]` is the caller's RBP and `[rbp + 8]` the return address, as stack walkers expect.
+    if has_dyn_alloc {
+        if let Some(i) = saved_gprs.iter().position(|&r| r == Gpr::Rbp) {
+            let rbp = saved_gprs.remove(i);
+            saved_gprs.insert(0, rbp);
+        }
+    }
 
     // =========================================================================
     // 1. Function Prologue
@@ -133,7 +142,8 @@ fn compile_function_with_info(
         for &reg in &saved_gprs {
             emit(&mut code, encode::push64_r(reg));
             total_stack_alloc += 8;
-            if reg == Gpr::Rbp {
+            if reg == Gpr::Rbp && has_dyn_alloc {
+                emit(&mut code, encode::mov64_rr(Gpr::Rbp, Gpr::Rsp));
                 uses_fp = true;
             }
             let dwarf_reg: u8 = match reg {
@@ -158,9 +168,6 @@ fn compile_function_with_info(
             let sp_off = ra.sp_offset_for_local(ra.vec_save_local_offset + (vi as u32) * 16);
             emit(&mut code, encode::movdqu_mr(MemoryOperand::base_disp(Gpr::Rsp, sp_off), xmm));
         }
-        if has_dyn_alloc {
-            emit(&mut code, encode::mov64_rr(Gpr::Rbp, Gpr::Rsp));
-        }
         // Win64 variadic callees spill RCX/RDX/R8/R9 into the caller-allocated 32-byte home space
         // so `va.start` produces a single contiguous stack pointer across both register and stack varargs!
         if func.attrs.variadic && target.os == ir::Os::Windows {
@@ -170,6 +177,23 @@ fn compile_function_with_info(
                     let off = ra.incoming_arg_sp_offset((slot_i as i32) * 8);
                     emit(&mut code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, off), reg));
                 }
+            }
+        }
+        // System V variadic callees save every argument register, so `va.arg` can read the
+        // variadic ones in order: the six GPRs, then XMM0..XMM7.
+        if let Some(base) = ra.va_save_local_offset {
+            const GP_ARGS: [Gpr; 6] = [Gpr::Rdi, Gpr::Rsi, Gpr::Rdx, Gpr::Rcx, Gpr::R8, Gpr::R9];
+            const XMM_ARGS: [SimdReg; 8] = [
+                SimdReg::XMM0, SimdReg::XMM1, SimdReg::XMM2, SimdReg::XMM3,
+                SimdReg::XMM4, SimdReg::XMM5, SimdReg::XMM6, SimdReg::XMM7,
+            ];
+            for (i, &reg) in GP_ARGS.iter().enumerate() {
+                let off = ra.sp_offset_for_local(base + (i as u32) * 8);
+                emit(&mut code, encode::mov64_mr(MemoryOperand::base_disp(Gpr::Rsp, off), reg));
+            }
+            for (i, &xmm) in XMM_ARGS.iter().enumerate() {
+                let off = ra.sp_offset_for_local(base + 48 + (i as u32) * 16);
+                emit(&mut code, encode::movdqu_mr(MemoryOperand::base_disp(Gpr::Rsp, off), xmm));
             }
         }
     }
@@ -561,4 +585,11 @@ fn emit_x86_nop_pad(code: &mut Vec<u8>, mut len: usize) {
         code.extend_from_slice(NOPS[chunk]);
         len -= chunk;
     }
+}
+
+/// Restores RSP to its value at the end of the prologue in a function with a frame pointer,
+/// wherever a dynamic allocation left it: RBP points at the frame record, and the other
+/// callee-saved pushes and the fixed frame lie below it.
+pub(super) fn restore_sp_from_fp(code: &mut Vec<u8>, ra: &RegAllocResult) {
+    emit(code, encode::lea64(Gpr::Rsp, MemoryOperand::base_disp(Gpr::Rbp, -fp_to_sp_bytes(ra))));
 }

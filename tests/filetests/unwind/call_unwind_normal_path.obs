@@ -11,7 +11,7 @@ entry:
 
 export fn @invoke_safe_add(%v0: i64, %v1: i64) -> i64 {
 entry:
-    %v2 = call.unwind @safe_add(%v0, %v1) -> normal, unwind lpad
+    %v2 = call.unwind @safe_add(%v0, %v1) : i64 -> normal, unwind lpad
 
 normal:
     %v3 = i64.const 2

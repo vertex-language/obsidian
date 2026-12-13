@@ -202,14 +202,14 @@ pub(super) fn resolve_base_and_offset(
     let ptr_node = func.insts[ptr_val.index()];
     if ptr_node.op == ir::Opcode::StackSlot {
         let sp_off = ra.stack_slot_sp_offset(ptr_val).unwrap_or(0);
-        return (GprOrSp::Sp, sp_off + extra_offset);
+        return (frame_reg(ra), frame_off(ra, sp_off + extra_offset, 0));
     }
     if ptr_node.op == ir::Opcode::PtrAdd && ptr_node.has_inline_imm1() {
         let base_val = ir::Value(ptr_node.args[0]);
         let imm = ptr_node.inline_imm1();
         if func.insts[base_val.index()].op == ir::Opcode::StackSlot {
             let sp_off = ra.stack_slot_sp_offset(base_val).unwrap_or(0);
-            return (GprOrSp::Sp, sp_off + imm + extra_offset);
+            return (frame_reg(ra), frame_off(ra, sp_off + imm + extra_offset, 0));
         }
         if folded[ptr_val.index()] {
             let base_reg = load_val_gpr(code, func, ra, base_val, Gpr::X16);
@@ -516,3 +516,23 @@ pub(super) fn emit_materialize_const(code: &mut Vec<u8>, dst: Gpr, bits: u64) {
     }
 }
 
+
+/// Bytes from `x29` (the frame record) down to the SP the prologue leaves:
+/// the callee-saved pairs and the locals area.
+pub(in crate::lower) fn fp_to_sp_bytes(ra: &RegAllocResult) -> u32 {
+    let pairs = (ra.dirty_callee_saved_mask & 0x7FFF_FFFF).count_ones().div_ceil(2);
+    16 * pairs + ra.frame.sp_sub_bytes
+}
+
+/// The base register for frame slots (spills, stack slots, incoming stack
+/// arguments). `stack.alloc_dyn` moves SP by a runtime amount, so a function
+/// that uses it reaches its frame from `x29` instead.
+pub(in crate::lower) fn frame_reg(ra: &RegAllocResult) -> GprOrSp {
+    if ra.has_dyn_alloc { GprOrSp::Gpr(Gpr::FP) } else { GprOrSp::Sp }
+}
+
+/// The offset from [`frame_reg`] of a frame location `sp_off` bytes above the
+/// SP the prologue left, while `pushed` more bytes are pushed below it.
+pub(in crate::lower) fn frame_off(ra: &RegAllocResult, sp_off: i32, pushed: i32) -> i32 {
+    if ra.has_dyn_alloc { sp_off - fp_to_sp_bytes(ra) as i32 } else { sp_off + pushed }
+}

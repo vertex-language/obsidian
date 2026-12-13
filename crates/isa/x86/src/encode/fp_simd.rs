@@ -577,6 +577,10 @@ const fn sse38_rr(op3: u8, dst: SimdReg, src: SimdReg) -> EncodedInst {
 #[inline] pub const fn pmaxsd_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse38_rr(0x3D, dst, src) }
 #[inline] pub const fn pmaxuw_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse38_rr(0x3E, dst, src) }
 #[inline] pub const fn pmaxud_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse38_rr(0x3F, dst, src) }
+/// `paddusb dst, src` (`66 [REX] 0F DC /r`): add packed unsigned bytes, saturating at 255.
+#[inline] pub const fn paddusb_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse_rr(0x66, 0xDC, dst, src) }
+/// `paddusb dst, [mem]` (`66 [REX] 0F DC /r`).
+#[inline] pub const fn paddusb_rm(dst: SimdReg, mem: MemoryOperand<Gpr>) -> EncodedInst { sse_rm(0x66, 0xDC, dst, mem) }
 #[inline] pub const fn pminub_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse_rr(0x66, 0xDA, dst, src) }
 #[inline] pub const fn pmaxub_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse_rr(0x66, 0xDE, dst, src) }
 #[inline] pub const fn pminsw_rr(dst: SimdReg, src: SimdReg) -> EncodedInst { sse_rr(0x66, 0xEA, dst, src) }

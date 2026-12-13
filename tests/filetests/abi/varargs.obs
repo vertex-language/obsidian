@@ -6,7 +6,7 @@
 ; run: @call_va_sum_10(1) == 560
 module @varargs
 
-export fn @va_sum(%v0: i64) -> i64 {
+export variadic fn @va_sum(%v0: i64) -> i64 {
 entry:
     %v1 = stack.slot size=32, align=8
     va.start %v1
@@ -37,7 +37,7 @@ entry:
     %v5 = i64.add %v0, %v4
     %v6 = i64.const 30
     %v7 = i64.add %v0, %v6
-    %v8 = call @va_sum(%v1, %v3, %v5, %v7)
+    %v8 = call @va_sum(%v1, ..., %v3, %v5, %v7) -> i64
     ret %v8
 }
 
@@ -64,6 +64,6 @@ entry:
     %v19 = i64.add %v0, %v18
     %v20 = i64.const 100
     %v21 = i64.add %v0, %v20
-    %v22 = call @va_sum(%v1, %v3, %v5, %v7, %v9, %v11, %v13, %v15, %v17, %v19, %v21)
+    %v22 = call @va_sum(%v1, ..., %v3, %v5, %v7, %v9, %v11, %v13, %v15, %v17, %v19, %v21) -> i64
     ret %v22
 }

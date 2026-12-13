@@ -8,7 +8,7 @@ entry:
     %v2 = stack.slot size=24, align=8
     %v3 = stack.slot size=24, align=8
     %v4 = i8.const 0
-    mem.fill %v2, %v4, %v24
+    mem.fill %v2, %v4, 24
     i32.store %v2, %v0
     i64.store %v2, %v1, offset=8
     mem.copy %v3, %v2, 24

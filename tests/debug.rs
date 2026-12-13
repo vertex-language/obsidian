@@ -84,6 +84,38 @@ fn dump(object: &[u8], tag: &str) -> Option<String> {
     Some(text)
 }
 
+/// The start addresses of the FDEs in `object`'s CFI, sorted, as a DWARF dumper reads them
+/// (`pc=START...END`, `pc=START..END` in readelf). `None` without a dumper.
+fn fde_starts(object: &[u8]) -> Option<Vec<u64>> {
+    let works = |p: &str| Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success());
+    let (program, args): (&str, &[&str]) = if works("llvm-dwarfdump") {
+        ("llvm-dwarfdump", &["--eh-frame"])
+    } else if cfg!(target_os = "macos") && works("dwarfdump") {
+        ("dwarfdump", &["--eh-frame"])
+    } else if works("readelf") {
+        ("readelf", &["--debug-dump=frames"])
+    } else {
+        return None;
+    };
+    let dir = common::scratch_dir("frames");
+    let path = dir.join("frames.o");
+    std::fs::write(&path, object).unwrap();
+    let out = Command::new(program).args(args).arg(&path).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "{program} failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut starts: Vec<u64> = text
+        .lines()
+        .filter(|l| l.contains(" FDE "))
+        .filter_map(|l| {
+            let pc = l.split("pc=").nth(1)?;
+            u64::from_str_radix(pc.split('.').next()?, 16).ok()
+        })
+        .collect();
+    starts.sort();
+    Some(starts)
+}
+
 /// Line tables and CFI for every target, unwind records (one with an empty
 /// prologue), and on this machine: the line table read back by a DWARF
 /// dumper and the program linked and run.
@@ -117,6 +149,13 @@ fn line_tables_and_unwind_info() {
         if let Some(text) = dump(&object, "lines") {
             for want in ["demo.vs", "10", "12"] {
                 assert!(text.contains(want), "{}: `{want}` isn't in the line table:\n{text}", t.name);
+            }
+        }
+        if let Some(starts) = fde_starts(&object) {
+            let mut want: Vec<u64> = art.unwind_records.iter().map(|r| r.code_offset as u64).collect();
+            want.sort();
+            if starts != want {
+                problems.push(format!("{}: FDEs start at {starts:x?}, the functions at {want:x?}", t.name));
             }
         }
         if let Some(runner) = common::exec_runner(&t) {

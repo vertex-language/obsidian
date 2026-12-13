@@ -173,7 +173,7 @@ pub(super) fn lower_atomic(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
             } else if let Some(sp_off) = ra.spill_sp_offset(exp_val) {
                 emit(
                     code,
-                    encode::mov64_rm(Gpr::Rax, MemoryOperand::base_disp(Gpr::Rsp, sp_off + 8)),
+                    encode::mov64_rm(Gpr::Rax, frame_mem(ra, sp_off, 8)),
                 );
             }
             let mem = MemoryOperand::base_disp(Gpr::R10, 0);

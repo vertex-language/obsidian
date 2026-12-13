@@ -17,7 +17,7 @@ fn host() -> Option<ir::Target> {
 
 fn load(m: &Module, extra: &[(&str, *const u8)]) -> obsidian_jit::JitModule {
     ir::verify_module(m).expect("verifies");
-    let art = common::compile(m).expect("compiles");
+    let art = common::compile_for_jit(m).expect("compiles");
     common::jit_load(&art, extra).expect("loads")
 }
 
@@ -346,7 +346,7 @@ fn frame_pointer_chain() {
     m.add_function(f);
     let jit = load(&m, &[]);
     let calls_back: extern "C" fn(extern "C" fn() -> usize, i64) -> usize = unsafe { jit.get_fn("calls_back") }.unwrap();
-    let here = frame_pointer_chain as usize;
+    let here = frame_pointer_chain as fn() as usize;
     let r = calls_back(caller_frame_pointer, 1234);
     assert_eq!(r & 1, 1, "the value stored below the dynamic allocation survived the call");
     let fp = r & !1;
@@ -418,4 +418,45 @@ fn emulated_tls() {
     let bump: extern "C" fn(i64) -> i64 = unsafe { jit.get_fn("bump") }.unwrap();
     assert_eq!(bump(5), 1006, "1000 from the template + 5, plus 1");
     assert_eq!(bump(10), 1017, "1005 + 10, plus 2");
+}
+
+/// The module [`emulated_tls`] loads, with the target's default (native) TLS model.
+fn tls_counter_module(target: ir::Target) -> Module {
+    let mut m = Module::new("tls_counter", target);
+    let counter = m.add_tls_bytes_with_linkage("TL_COUNT", &1000i64.to_le_bytes(), 8, &[], Linkage::Export);
+    let mut f = Function::export("bump", &[Type::I64], &[Type::I64]);
+    let [delta] = f.params();
+    let p = f.ptr_sym(counter, 0);
+    let c = f.i64_load(p, 0);
+    let c = f.i64_add(c, delta);
+    f.i64_store(p, c, 0);
+    f.ret(&[c]);
+    m.add_function(f);
+    m
+}
+
+/// With no host `__emutls_get_address`, the JIT's own keeps one copy of each
+/// thread-local per thread, starting from the template.
+#[test]
+fn builtin_emulated_tls_is_per_thread() {
+    let Some(target) = host() else { return };
+    let jit = load(&tls_counter_module(target), &[]);
+    let bump: extern "C" fn(i64) -> i64 = unsafe { jit.get_fn("bump") }.unwrap();
+    assert_eq!(bump(5), 1005);
+    assert_eq!(bump(5), 1010);
+    let other = std::thread::spawn(move || (bump(1), bump(1))).join().unwrap();
+    assert_eq!(other, (1001, 1002), "a new thread starts from the template");
+    assert_eq!(bump(0), 1010, "this thread's copy is untouched");
+}
+
+/// Native thread-locals need a loader's TLS block: the JIT refuses them with an error.
+#[test]
+fn native_tls_is_refused() {
+    let Some(target) = host() else { return };
+    let m = tls_counter_module(target.with_tls_model(ir::TlsModel::Native));
+    let art = common::compile(&m).expect("compiles");
+    match common::jit_load(&art, &[]) {
+        Err(e) => assert!(e.contains("native TLS"), "{e}"),
+        Ok(_) => panic!("native TLS loaded into the JIT"),
+    }
 }

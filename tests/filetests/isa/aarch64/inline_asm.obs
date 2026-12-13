@@ -20,12 +20,12 @@ entry:
 export fn @run_inline_asm(%v0: i64, %v1: i64) -> i64 {
 entry:
     %v2 = asm "mov {0}, {1}\nmov x9, {2}\ncbz x9, 2f\n1:\nadd {0}, {0}, #1\nsubs x9, x9, #1\nb.ne 1b\n2:\nadd {0}, {0}, #{3}", out(reg):i64, in(reg) %v0, in(reg) %v1, const 10, clobber("x9"), clobber_abi("c"), options(0x2)
-    %v3 = call @global_asm_add3(%v2, %v0, %v1)
+    %v3 = call @global_asm_add3(%v2, %v0, %v1) -> i64
     ret %v3
 }
 
 export fn @call_add3(%v0: i64, %v1: i64, %v2: i64) -> i64 {
 entry:
-    %v3 = call @global_asm_add3(%v0, %v1, %v2)
+    %v3 = call @global_asm_add3(%v0, %v1, %v2) -> i64
     ret %v3
 }

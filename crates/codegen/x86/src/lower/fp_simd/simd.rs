@@ -264,7 +264,7 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
                 r
             } else if let Some(sp_off) = ra.spill_sp_offset(mask_val) {
                 let shift = if stashed_vb { 16 } else { 0 };
-                emit(code, encode::movdqu_rm(fp_scratch1, MemoryOperand::base_disp(Gpr::Rsp, sp_off + shift)));
+                emit(code, encode::movdqu_rm(fp_scratch1, frame_mem(ra, sp_off, shift)));
                 fp_scratch1
             } else {
                 emit(code, encode::xorps_rr(fp_scratch1, fp_scratch1));
@@ -400,15 +400,24 @@ pub(super) fn lower_v128(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::InstN
         }
 
         ir::Opcode::V128Swizzle => {
-            // `pshufb`: indexes with bit 7 set produce 0. For Wasm/Obsidian swizzle (`idx >= 16 -> 0`),
-            // clamp indexes >= 16 by setting bit 7 (`idx >= 16 => 0x80`). Here indices < 16 pass directly:
+            // A lane whose index is 16 or more is 0. `pshufb` zeroes a lane only when the index has
+            // bit 7 set, and otherwise uses its low 4 bits, so first saturating-add 0x70 to every
+            // index: 0..=15 become 0x70..=0x7F (same low bits), anything from 16 up gets bit 7.
             let table = load_val_xmm(code, func, ra, ir::Value(node.args[0]), fp_scratch0, Gpr::R10);
             let indices = load_val_xmm(code, func, ra, ir::Value(node.args[1]), fp_scratch1, Gpr::R11);
             let dst = dst_xmm(ra, inst_val, fp_scratch0);
+            if indices != fp_scratch1 {
+                emit(code, encode::movaps_rr(fp_scratch1, indices));
+            }
+            emit(code, encode::movabs64_ri64(Gpr::R10, 0x7070_7070_7070_7070));
+            emit(code, encode::push64_r(Gpr::R10));
+            emit(code, encode::push64_r(Gpr::R10));
+            emit(code, encode::paddusb_rm(fp_scratch1, MemoryOperand::base_disp(Gpr::Rsp, 0)));
+            emit(code, encode::add64_ri(Gpr::Rsp, 16));
             if table != fp_scratch0 {
                 emit(code, encode::movaps_rr(fp_scratch0, table));
             }
-            emit(code, encode::pshufb_rr(fp_scratch0, indices));
+            emit(code, encode::pshufb_rr(fp_scratch0, fp_scratch1));
             if dst != fp_scratch0 {
                 emit(code, encode::movaps_rr(dst, fp_scratch0));
             }

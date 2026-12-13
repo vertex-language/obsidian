@@ -504,7 +504,7 @@ pub(in crate::lower) fn lower_ctl(ctx: LowerCtx<'_>, inst_val: ir::Value, node: 
             // stored as a pointer inside `[ap_ptr]`.
             let ap_ptr = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::X17);
             let var_sp_off = ra.incoming_arg_sp_offset(ra.abi.stack_arg_bytes as i32);
-            emit_base_plus_offset(code, Gpr::X16, GprOrSp::Sp, var_sp_off);
+            emit_base_plus_offset(code, Gpr::X16, frame_reg(ra), frame_off(ra, var_sp_off, 0));
             emit_aarch64_store(code, Gpr::X16, GprOrSp::Gpr(ap_ptr), 0, ir::Type::Ptr);
         }
 
