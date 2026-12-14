@@ -5,12 +5,14 @@
     run_cuda.py --info
 
 ARG is one of:
-    buf:f32:1,2,3   a device buffer holding these values (also buf:i32, buf:u32, buf:i64)
-    zero:f32:N      a device buffer of N zeros (also zero:i32, zero:u32, zero:i64)
-    val:i32:5       a scalar kernel parameter (also val:f32, val:i64)
+    buf:f32:1,2,3   a device buffer holding these values (also i8, u8, i16, u16, i32, u32,
+                    i64, u64, f16, f64)
+    zero:f32:N      a device buffer of N zeros (the same types)
+    val:i32:5       a scalar kernel parameter (also val:f32, val:i64, val:f16, val:f64)
     group:N         N bytes of dynamic shared memory (a ptr(group) parameter; no slot of its own)
 
-THREADS is the grid size in threads, a multiple of GROUP (the block size). Prints
+THREADS is the grid size in threads, a multiple of GROUP (the block size). Both are N, NxM
+or NxMxK for one, two or three dimensions; GROUP divides THREADS in each. Prints
 `argI: v,v,...` for each buffer after the launch, I counting buf, zero and val arguments.
 Exits non-zero with a message (the JIT log included) if loading, launching or the kernel fails.
 
@@ -80,6 +82,19 @@ def compute_capability(dev):
     return major.value * 10 + minor.value
 
 
+def to_f32(x):
+    """`x` rounded to the nearest f32, as a Python float.
+
+    `struct.pack("<f", x)` raises OverflowError for doubles just above FLT_MAX, such as
+    3.4028235e38, which is how Rust prints f32::MAX; a C conversion rounds them to FLT_MAX.
+    """
+    return ctypes.c_float(x).value
+
+
+def pack_f32(x):
+    return bytes(ctypes.c_float(x))
+
+
 def short_f32(v):
     """The shortest decimal that reads back as the same f32, like Swift's Float description."""
     if v != v:
@@ -88,14 +103,44 @@ def short_f32(v):
         return "inf" if v > 0 else "-inf"
     for p in range(1, 10):
         s = "%.*g" % (p, v)
-        if struct.unpack("<f", struct.pack("<f", float(s)))[0] == v:
+        if to_f32(float(s)) == v:
             break
-    if "e" not in s and "." not in s:
-        s += ".0"
-    return s
+    # Python's repr of those digits: 1520.0 rather than %g's 1.52e+03.
+    return repr(float(s))
 
 
-FORMATS = {"f32": ("<f", 4), "i32": ("<i", 4), "u32": ("<I", 4), "i64": ("<q", 8)}
+def fmt_value(ty, v):
+    if ty == "f32":
+        return short_f32(v)
+    if ty in ("f16", "f64"):
+        if v != v:
+            return "nan"
+        s = repr(v)
+        return s if v not in (float("inf"), float("-inf")) else ("inf" if v > 0 else "-inf")
+    return str(v)
+
+
+FORMATS = {
+    "f32": ("<f", 4),
+    "f64": ("<d", 8),
+    "f16": ("<e", 2),
+    "i8": ("<b", 1),
+    "u8": ("<B", 1),
+    "i16": ("<h", 2),
+    "u16": ("<H", 2),
+    "i32": ("<i", 4),
+    "u32": ("<I", 4),
+    "i64": ("<q", 8),
+    "u64": ("<Q", 8),
+}
+
+
+def dims(text):
+    """`N`, `NxM` or `NxMxK` as three sizes."""
+    parts = [int(p) for p in text.split("x")]
+    if not 1 <= len(parts) <= 3:
+        fail(f"bad size {text}")
+    return parts + [1] * (3 - len(parts))
 
 
 def main():
@@ -105,9 +150,10 @@ def main():
         return
     if len(args) < 4:
         fail(__doc__)
-    ptx_path, kernel, threads, group = args[0], args[1], int(args[2]), int(args[3])
-    if threads % group != 0:
-        fail("THREADS must be a multiple of GROUP")
+    ptx_path, kernel, threads, group = args[0], args[1], dims(args[2]), dims(args[3])
+    if any(t % g != 0 for t, g in zip(threads, group)):
+        fail("THREADS must be a multiple of GROUP in each dimension")
+    grid = [t // g for t, g in zip(threads, group)]
     dev = init()
     ctx = ctypes.c_void_p()
     check(cu.cuDevicePrimaryCtxRetain(ctypes.byref(ctx), dev), "cuDevicePrimaryCtxRetain")
@@ -150,8 +196,12 @@ def main():
             else:
                 items = parts[2].split(",")
                 count = len(items)
-                conv = float if ty == "f32" else int
-                data = b"".join(struct.pack(fmt, conv(x)) for x in items)
+                if ty == "f32":
+                    data = b"".join(pack_f32(float(x)) for x in items)
+                elif ty in ("f16", "f64"):
+                    data = b"".join(struct.pack(fmt, float(x)) for x in items)
+                else:
+                    data = b"".join(struct.pack(fmt, int(x)) for x in items)
             ptr = ctypes.c_uint64()
             check(cu.cuMemAlloc_v2(ctypes.byref(ptr), max(len(data), 8)), "cuMemAlloc")
             if data:
@@ -163,6 +213,10 @@ def main():
             ty, text = parts[1], parts[2]
             if ty == "f32":
                 params.append(ctypes.c_float(float(text)))
+            elif ty == "f64":
+                params.append(ctypes.c_double(float(text)))
+            elif ty == "f16":
+                params.append(ctypes.c_uint16(struct.unpack("<H", struct.pack("<e", float(text)))[0]))
             elif ty == "i64":
                 params.append(ctypes.c_int64(int(text)))
             else:
@@ -176,7 +230,7 @@ def main():
     arg_ptrs = (ctypes.c_void_p * max(len(params), 1))(*[ctypes.cast(ctypes.byref(p), ctypes.c_void_p) for p in params])
     if shared > 48 * 1024:
         check(cu.cuFuncSetAttribute(func, 8, shared), "cuFuncSetAttribute(MAX_DYNAMIC_SHARED_SIZE_BYTES)")
-    code = cu.cuLaunchKernel(func, threads // group, 1, 1, group, 1, 1, shared, None, arg_ptrs, None)
+    code = cu.cuLaunchKernel(func, *grid, *group, shared, None, arg_ptrs, None)
     check(code, "cuLaunchKernel")
     check(cu.cuCtxSynchronize(), "kernel")
 
@@ -186,7 +240,7 @@ def main():
         if count:
             check(cu.cuMemcpyDtoH_v2(host, ptr, count * size), "cuMemcpyDtoH")
         vals = struct.unpack("<" + fmt[1] * count, host.raw[: count * size])
-        text = ",".join(short_f32(v) if ty == "f32" else str(v) for v in vals)
+        text = ",".join(fmt_value(ty, v) for v in vals)
         print(f"arg{i}: {text}")
 
 

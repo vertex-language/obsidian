@@ -383,8 +383,8 @@ impl Fx<'_, '_> {
         } else {
             t
         };
-        if !matches!(t, Type::I32 | Type::I64 | Type::F32 | Type::Ptr) {
-            return Err(self.err(format!("{t:?} atomics are not supported on nvptx (i32, i64, f32 and ptr are)")));
+        if !matches!(t, Type::I8 | Type::I16 | Type::I32 | Type::I64 | Type::F32 | Type::Ptr) {
+            return Err(self.err(format!("{t:?} atomics are not supported on nvptx (i8, i16, i32, i64, f32 and ptr are)")));
         }
         let p = self.val(pv)?;
         let order_raw = if node.op == Opcode::AtomicRmw { node.subop >> 4 } else { node.subop };
@@ -399,11 +399,23 @@ impl Fx<'_, '_> {
         if seq {
             self.op(format!("fence.sc{scope}"));
         }
-        let bt = bty(t);
+        if matches!(t, Type::I8 | Type::I16) && matches!(node.op, Opcode::AtomicRmw | Opcode::AtomicCas) {
+            return self.atomic_small(v, node, t, p, ss, scope, order);
+        }
+        let bt = match t {
+            // Loads and stores of one or two bytes are atomic on their own.
+            Type::I8 => "u8",
+            Type::I16 => "u16",
+            _ => bty(t),
+        };
         match node.op {
             Opcode::AtomicLoad => {
                 let sem = if order == MemOrder::Relaxed || order == MemOrder::Release { "relaxed" } else { "acquire" };
-                let raw = self.reg(if t == Type::F32 { Rc::B32 } else if t == Type::I32 { Rc::B32 } else { Rc::B64 });
+                let raw = self.reg(match t {
+                    Type::I8 | Type::I16 => Rc::B16,
+                    Type::F32 | Type::I32 => Rc::B32,
+                    _ => Rc::B64,
+                });
                 self.op(format!("ld.{sem}{scope}{ss}.{bt} {raw}, [{p}]"));
                 if t == Type::Ptr {
                     let to = self.space(v);
@@ -541,5 +553,145 @@ impl Fx<'_, '_> {
             // seq_cst is a fence.sc followed by an acq_rel operation.
             _ => "acq_rel",
         }
+    }
+
+    /// `i8` / `i16` read-modify-writes and compare-and-swaps, which PTX does not have: they
+    /// work on the aligned 32-bit word holding the value. `and`, `or` and `xor` are one word
+    /// atomic with the other bytes masked out; everything else is a `cas` loop that rebuilds
+    /// the word, and retries only when the word changed under it.
+    #[allow(clippy::too_many_arguments)]
+    fn atomic_small(
+        &mut self,
+        v: ir::Value,
+        node: &ir::InstNode,
+        t: Type,
+        p: Reg,
+        ss: &str,
+        scope: &str,
+        order: MemOrder,
+    ) -> Result<(), PtxError> {
+        let width = if t == Type::I8 { 8 } else { 16 };
+        let mask: u32 = (1 << width) - 1;
+        let sem = Self::rmw_sem(order);
+        let pre = format!("atom.{sem}{scope}{ss}");
+        // The word and the value's place in it.
+        let (base, lo64, sh) = (self.reg(Rc::B64), self.reg(Rc::B64), self.reg(Rc::B32));
+        self.op(format!("and.b64 {base}, {p}, -4"));
+        self.op(format!("and.b64 {lo64}, {p}, 3"));
+        self.op(format!("cvt.u32.u64 {sh}, {lo64}"));
+        self.op(format!("shl.b32 {sh}, {sh}, 3"));
+        let wmask = self.reg(Rc::B32);
+        self.op(format!("shl.b32 {wmask}, {mask}, {sh}"));
+        // An operand as a zero-extended 32-bit register.
+        let operand = |fx: &mut Self, at: ir::Value, imm: Option<i64>| -> Result<Reg, PtxError> {
+            let r = fx.reg(Rc::B32);
+            match imm {
+                Some(i) => fx.op(format!("mov.b32 {r}, {}", (i as u32) & mask)),
+                None => {
+                    let x = fx.val(at)?;
+                    fx.op(format!("cvt.u32.u16 {r}, {x}"));
+                    fx.op(format!("and.b32 {r}, {r}, {mask}"));
+                }
+            }
+            Ok(r)
+        };
+        let old = self.reg(Rc::B32);
+        if node.op == Opcode::AtomicRmw {
+            let rmw = node.subop & 0x0F;
+            let imm = node.has_inline_imm1().then(|| i64::from(node.inline_imm1()));
+            let x = operand(self, ir::Value(node.args[1]), imm)?;
+            let xs = self.reg(Rc::B32);
+            self.op(format!("shl.b32 {xs}, {x}, {sh}"));
+            match rmw {
+                // and: the other bytes ANDed with ones.
+                2 => {
+                    let m = self.reg(Rc::B32);
+                    self.op(format!("not.b32 {m}, {wmask}"));
+                    self.op(format!("or.b32 {m}, {m}, {xs}"));
+                    self.op(format!("{pre}.and.b32 {old}, [{base}], {m}"));
+                }
+                3 => self.op(format!("{pre}.or.b32 {old}, [{base}], {xs}")),
+                4 => self.op(format!("{pre}.xor.b32 {old}, [{base}], {xs}")),
+                _ => {
+                    let (cur, byte, nb, new, got, again) =
+                        (self.reg(Rc::B32), self.reg(Rc::B32), self.reg(Rc::B32), self.reg(Rc::B32), self.reg(Rc::B32), self.reg(Rc::Pred));
+                    self.op(format!("ld.relaxed{scope}{ss}.b32 {cur}, [{base}]"));
+                    let top = self.new_label();
+                    self.label(&top);
+                    self.op(format!("shr.b32 {byte}, {cur}, {sh}"));
+                    self.op(format!("and.b32 {byte}, {byte}, {mask}"));
+                    match rmw {
+                        0 => self.op(format!("add.s32 {nb}, {byte}, {x}")),
+                        1 => self.op(format!("sub.s32 {nb}, {byte}, {x}")),
+                        5 => {
+                            self.op(format!("and.b32 {nb}, {byte}, {x}"));
+                            self.op(format!("not.b32 {nb}, {nb}"));
+                        }
+                        6 => self.op(format!("mov.b32 {nb}, {x}")),
+                        // max_s, min_s: compare sign-extended.
+                        7 | 8 => {
+                            let (bs, xs2) = (self.reg(Rc::B32), self.reg(Rc::B32));
+                            self.op(format!("bfe.s32 {bs}, {byte}, 0, {width}"));
+                            self.op(format!("bfe.s32 {xs2}, {x}, 0, {width}"));
+                            let f = if rmw == 7 { "max" } else { "min" };
+                            self.op(format!("{f}.s32 {nb}, {bs}, {xs2}"));
+                        }
+                        9 => self.op(format!("max.u32 {nb}, {byte}, {x}")),
+                        _ => self.op(format!("min.u32 {nb}, {byte}, {x}")),
+                    }
+                    self.op(format!("and.b32 {nb}, {nb}, {mask}"));
+                    self.op(format!("shl.b32 {nb}, {nb}, {sh}"));
+                    let keep = self.reg(Rc::B32);
+                    self.op(format!("not.b32 {keep}, {wmask}"));
+                    self.op(format!("and.b32 {new}, {cur}, {keep}"));
+                    self.op(format!("or.b32 {new}, {new}, {nb}"));
+                    self.op(format!("{pre}.cas.b32 {got}, [{base}], {cur}, {new}"));
+                    self.op(format!("setp.ne.b32 {again}, {got}, {cur}"));
+                    self.op(format!("mov.b32 {cur}, {got}"));
+                    self.op(format!("@{again} bra {top}"));
+                    self.op(format!("mov.b32 {old}, {cur}"));
+                }
+            }
+            let ob = self.reg(Rc::B32);
+            self.op(format!("shr.b32 {ob}, {old}, {sh}"));
+            let r = self.defnew(v)?;
+            self.op(format!("cvt.u16.u32 {r}, {ob}"));
+            return Ok(());
+        }
+        // cas: fail without writing when the value differs; retry only when other bytes moved.
+        let e = operand(self, ir::Value(node.args[1]), None)?;
+        let d = operand(self, self.func.aux_value(node), None)?;
+        let (cur, byte, new, got, differ, again, keep, ds) = (
+            self.reg(Rc::B32),
+            self.reg(Rc::B32),
+            self.reg(Rc::B32),
+            self.reg(Rc::B32),
+            self.reg(Rc::Pred),
+            self.reg(Rc::Pred),
+            self.reg(Rc::B32),
+            self.reg(Rc::B32),
+        );
+        self.op(format!("not.b32 {keep}, {wmask}"));
+        self.op(format!("shl.b32 {ds}, {d}, {sh}"));
+        self.op(format!("ld.relaxed{scope}{ss}.b32 {cur}, [{base}]"));
+        let (top, done) = (self.new_label(), self.new_label());
+        self.label(&top);
+        self.op(format!("shr.b32 {byte}, {cur}, {sh}"));
+        self.op(format!("and.b32 {byte}, {byte}, {mask}"));
+        self.op(format!("setp.ne.b32 {differ}, {byte}, {e}"));
+        self.op(format!("@{differ} bra {done}"));
+        self.op(format!("and.b32 {new}, {cur}, {keep}"));
+        self.op(format!("or.b32 {new}, {new}, {ds}"));
+        self.op(format!("{pre}.cas.b32 {got}, [{base}], {cur}, {new}"));
+        self.op(format!("setp.ne.b32 {again}, {got}, {cur}"));
+        self.op(format!("mov.b32 {cur}, {got}"));
+        self.op(format!("@{again} bra {top}"));
+        self.label(&done);
+        let r = self.defnew(v)?;
+        self.op(format!("cvt.u16.u32 {r}, {byte}"));
+        let ok = self.reg(Rc::Pred);
+        self.op(format!("setp.eq.b32 {ok}, {byte}, {e}"));
+        self.def(ir::Value(v.0 + 1), ok);
+        Ok(())
     }
 }

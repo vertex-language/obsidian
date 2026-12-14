@@ -103,7 +103,8 @@ impl Fx<'_, '_> {
         Ok(())
     }
 
-    /// `mem.copy` / `mem.move` / `mem.fill`: unrolled when small and constant, else a loop.
+    /// `mem.copy` / `mem.move` / `mem.fill`: unrolled when small and constant, else a loop of
+    /// 8-byte moves when both addresses are 8-byte aligned, and of bytes for the rest.
     pub(super) fn bulk(&mut self, node: &ir::InstNode) -> Result<(), PtxError> {
         let dv = ir::Value(node.args[0]);
         let dst = self.val(dv)?;
@@ -184,6 +185,33 @@ impl Fx<'_, '_> {
             self.label(&fwd);
         }
         self.op(format!("mov.u64 {i}, 0"));
+        // 8 bytes at a time while the addresses are 8-byte aligned, then the tail by bytes.
+        let (al, t, w) = (self.reg(Rc::B64), self.reg(Rc::B64), self.reg(Rc::B64));
+        match src {
+            Some(s) => self.op(format!("or.b64 {al}, {dst}, {s}")),
+            None => {
+                self.op(format!("mov.b64 {al}, {dst}"));
+                self.op(format!("cvt.u64.u16 {w}, {}", byte.unwrap()));
+                self.op(format!("and.b64 {w}, {w}, 255"));
+                self.op(format!("mul.lo.u64 {w}, {w}, 72340172838076673"));
+            }
+        }
+        self.op(format!("and.b64 {al}, {al}, 7"));
+        self.op(format!("setp.ne.u64 {p}, {al}, 0"));
+        self.op(format!("@{p} bra {top}"));
+        let wide = self.new_label();
+        self.label(&wide);
+        self.op(format!("add.s64 {t}, {i}, 8"));
+        self.op(format!("setp.gt.u64 {p}, {t}, {len}"));
+        self.op(format!("@{p} bra {top}"));
+        self.op(format!("add.s64 {pd}, {dst}, {i}"));
+        if let Some(s) = src {
+            self.op(format!("add.s64 {ps}, {s}, {i}"));
+            self.op(format!("ld{sss}.u64 {w}, [{ps}]"));
+        }
+        self.op(format!("st{dss}.u64 [{pd}], {w}"));
+        self.op(format!("mov.u64 {i}, {t}"));
+        self.op(format!("bra {wide}"));
         self.label(&top);
         self.op(format!("setp.ge.u64 {p}, {i}, {len}"));
         self.op(format!("@{p} bra {done}"));
@@ -228,23 +256,14 @@ impl Fx<'_, '_> {
         let mut names = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             let pt = param_tys.get(i).copied().unwrap_or(Type::I32);
-            let abi = Self::abi_ty(pt);
             let x = self.val(a)?;
-            let s = match pt {
-                Type::I1 => self.pred_to_int(x, Rc::B32, false).to_string(),
-                Type::I8 | Type::I16 => {
-                    let w = self.reg(Rc::B32);
-                    self.op(format!("cvt.u32.u16 {w}, {x}"));
-                    w.to_string()
-                }
-                _ => x.to_string(),
-            };
-            self.op(format!(".param .{abi} param{i}"));
-            self.op(format!("st.param.{abi} [param{i}], {s}"));
-            names.push(format!("param{i}"));
+            let name = format!("param{i}");
+            self.op(format!(".param {}", Self::abi_decl(pt, &name)));
+            self.abi_store(&name, pt, x);
+            names.push(name);
         }
         if let Some(rt) = ret_ty {
-            self.op(format!(".param .{} retval0", Self::abi_ty(rt)));
+            self.op(format!(".param {}", Self::abi_decl(rt, "retval0")));
         }
         let ret = if ret_ty.is_some() { "(retval0), " } else { "" };
         let list = names.join(", ");
@@ -252,14 +271,14 @@ impl Fx<'_, '_> {
             let proto = format!("prototype_{}_{}", self.fi, v.0);
             let mut s = format!("{proto} : .callprototype ");
             if let Some(rt) = ret_ty {
-                let _ = write!(s, "(.param .{} _) ", Self::abi_ty(rt));
+                let _ = write!(s, "(.param {}) ", Self::abi_decl(rt, "_"));
             }
             s.push_str("_ (");
             for (i, &pt) in param_tys.iter().enumerate() {
                 if i > 0 {
                     s.push_str(", ");
                 }
-                let _ = write!(s, ".param .{} _", Self::abi_ty(pt));
+                let _ = write!(s, ".param {}", Self::abi_decl(pt, "_"));
             }
             s.push(')');
             self.op(s);
@@ -269,40 +288,14 @@ impl Fx<'_, '_> {
         }
         if let Some(rt) = ret_ty {
             self.ty_over.insert(v.0, rt);
-            match rt {
-                Type::I1 => {
-                    let b = self.reg(Rc::B32);
-                    self.op(format!("ld.param.b32 {b}, [retval0]"));
-                    let p = self.int_to_pred(&b.to_string(), Rc::B32);
-                    self.def(v, p);
-                }
-                Type::I8 | Type::I16 => {
-                    let b = self.reg(Rc::B32);
-                    self.op(format!("ld.param.b32 {b}, [retval0]"));
-                    let r = self.defnew(v)?;
-                    self.op(format!("cvt.u16.u32 {r}, {b}"));
-                }
-                _ => {
-                    let r = self.defnew(v)?;
-                    self.op(format!("ld.param.{} {r}, [retval0]", Self::abi_ty(rt)));
-                }
-            }
+            let r = self.abi_load("retval0", rt)?;
+            self.def(v, r);
         }
         self.raw("}");
         if tail {
             if let (Some(_), false) = (ret_ty, self.kernel) {
                 let r = self.val(v)?;
-                let rt = ret_ty.unwrap();
-                let s = match rt {
-                    Type::I1 => self.pred_to_int(r, Rc::B32, false).to_string(),
-                    Type::I8 | Type::I16 => {
-                        let w = self.reg(Rc::B32);
-                        self.op(format!("cvt.u32.u16 {w}, {r}"));
-                        w.to_string()
-                    }
-                    _ => r.to_string(),
-                };
-                self.op(format!("st.param.{} [func_retval0], {s}", Self::abi_ty(rt)));
+                self.abi_store("func_retval0", ret_ty.unwrap(), r);
             }
             self.op("ret");
         }

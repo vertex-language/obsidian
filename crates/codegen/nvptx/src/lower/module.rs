@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -33,6 +33,7 @@ pub struct Ctx<'a> {
     pub dyn_smem: bool,
     /// The 2/π table for reducing huge `sin`/`cos`/`tan` arguments is used.
     pub need_two_over_pi: bool,
+    pub need_two_over_pi64: bool,
 }
 
 impl Ctx<'_> {
@@ -78,9 +79,11 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
         ptx: sm_min_ptx(sm),
         dyn_smem: false,
         need_two_over_pi: false,
+        need_two_over_pi64: false,
     };
     cx.used_names.insert(String::from(DYN_SMEM), ());
     cx.used_names.insert(String::from(crate::math::TWO_OVER_PI_SYM), ());
+    cx.used_names.insert(String::from(crate::math::TWO_OVER_PI64_SYM), ());
     let funcs = cx.reach.funcs.clone();
     // Kernels keep their names: the host looks them up by name.
     for &fi in &funcs {
@@ -116,6 +119,14 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
         bodies.push('\n');
     }
 
+    // Data holding addresses names its targets too, and is declared after them.
+    let mut order: Vec<usize> = Vec::new();
+    let mut placed: BTreeMap<usize, ()> = BTreeMap::new();
+    let roots: Vec<usize> = cx.data_names.keys().copied().collect();
+    for sym in roots {
+        place_data(&mut cx, sym, &mut order, &mut placed, 0)?;
+    }
+
     let mut out = String::new();
     let (maj, min) = cx.ptx;
     let _ = write!(
@@ -125,18 +136,29 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
     if cx.dyn_smem {
         let _ = writeln!(out, ".extern .shared .align 16 .b8 {DYN_SMEM}[];\n");
     }
-    let data: Vec<(usize, String)> = cx.data_names.iter().map(|(&k, v)| (k, v.clone())).collect();
+    // Function prototypes first: data may hold function addresses.
+    out.push_str(&protos);
+    let data: Vec<(usize, String)> = order.iter().map(|&k| (k, cx.data_names[&k].clone())).collect();
     for (sym, name) in &data {
-        out.push_str(&data_decl(m, *sym, name)?);
+        out.push_str(&data_decl(&cx, *sym, name)?);
     }
     if cx.need_two_over_pi {
         let words: Vec<String> = crate::math::TWO_OVER_PI.iter().map(|w| format!("{w:#010X}")).collect();
         let _ = writeln!(out, ".global .align 4 .u32 {}[8] = {{{}}};", crate::math::TWO_OVER_PI_SYM, words.join(", "));
     }
-    if !data.is_empty() || cx.need_two_over_pi {
+    if cx.need_two_over_pi64 {
+        let words: Vec<String> =
+            core::iter::once(0).chain(crate::math::TWO_OVER_PI64).map(|w| format!("{w:#018X}")).collect();
+        let _ = writeln!(out, ".global .align 8 .u64 {}[{}] = {{{}}};", crate::math::TWO_OVER_PI64_SYM, words.len(), words.join(", "));
+    }
+    if !data.is_empty() || cx.need_two_over_pi || cx.need_two_over_pi64 {
         out.push('\n');
     }
-    out.push_str(&protos);
+    // Module-level PTX (`global_asm`), verbatim, before the functions that may use it.
+    for g in &m.global_asm {
+        out.push_str(g.trim_end());
+        out.push_str("\n\n");
+    }
     out.push_str(&bodies);
     Ok((out, cx.ptx))
 }
@@ -144,7 +166,53 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
 /// The dynamic shared memory every `ptr(group)` kernel parameter points to.
 pub const DYN_SMEM: &str = "__obs_dyn_smem";
 
-fn data_decl(m: &ir::Module, sym: usize, name: &str) -> Result<String, PtxError> {
+/// Appends `sym` to `order` after the data it points to (names them as it goes).
+fn place_data(cx: &mut Ctx<'_>, sym: usize, order: &mut Vec<usize>, placed: &mut BTreeMap<usize, ()>, depth: u32) -> Result<(), PtxError> {
+    if placed.contains_key(&sym) {
+        return Ok(());
+    }
+    if depth > 64 {
+        return Err(PtxError::new(format!("@{}: data pointing to itself in a cycle cannot be declared in PTX", cx.ir.symbols[sym].0)));
+    }
+    let m = cx.ir;
+    cx.data_name(sym);
+    for r in obsidian_gpu::data_relocs(m, ir::Sym(sym as u32)) {
+        let t = r.sym.index();
+        if t == sym {
+            continue;
+        }
+        if matches!(m.symbols[t].1, SymKind::Const(_) | SymKind::Global(_)) {
+            place_data(cx, t, order, placed, depth + 1)?;
+        }
+    }
+    placed.insert(sym, ());
+    order.push(sym);
+    Ok(())
+}
+
+/// A relocation's initializer: `name+addend`, the generic address of data, or a function.
+fn reloc_init(cx: &Ctx<'_>, sym_name: &str, r: &ir::DataReloc) -> Result<String, PtxError> {
+    let m = cx.ir;
+    let t = r.sym.index();
+    let base = match m.symbols[t].1 {
+        SymKind::Function(fi) if !cx.fn_names[fi].is_empty() => cx.fn_names[fi].clone(),
+        SymKind::Const(_) | SymKind::Global(_) => {
+            if let SymSpace::Data(MemSpace::Group) = obsidian_gpu::sym_space(m, r.sym) {
+                return Err(PtxError::new(format!("@{sym_name} holds the address of group memory @{}, which has no address before a launch", m.symbols[t].0)));
+            }
+            format!("generic({})", cx.data_names[&t])
+        }
+        _ => return Err(PtxError::new(format!("@{sym_name} holds the address of @{}, which a GPU module cannot link", m.symbols[t].0))),
+    };
+    Ok(match r.addend {
+        0 => base,
+        a if a > 0 => format!("{base}+{a}"),
+        a => format!("{base}-{}", a.unsigned_abs()),
+    })
+}
+
+fn data_decl(cx: &Ctx<'_>, sym: usize, name: &str) -> Result<String, PtxError> {
+    let m = cx.ir;
     let sym_name = &m.symbols[sym].0;
     let (bytes, align, relocs, space) = match m.symbols[sym].1 {
         SymKind::Const(i) => {
@@ -167,11 +235,23 @@ fn data_decl(m: &ir::Module, sym: usize, name: &str) -> Result<String, PtxError>
         }
         _ => return Err(PtxError::new(format!("@{sym_name} is not data"))),
     };
-    if relocs {
-        return Err(PtxError::new(format!("@{sym_name} holds addresses; nvptx data cannot hold relocations yet")));
-    }
     if space == MemSpace::Private {
         return Err(PtxError::new(format!("@{sym_name} is private-space data; nvptx has no per-thread globals")));
+    }
+    if relocs {
+        // 64-bit words, the addresses among them as initializer expressions.
+        let rs = obsidian_gpu::data_relocs(m, ir::Sym(sym as u32));
+        if space == MemSpace::Group {
+            return Err(PtxError::new(format!("@{sym_name} is group memory, which cannot be initialized")));
+        }
+        if bytes.len() % 8 != 0 || rs.iter().any(|r| r.offset % 8 != 0) {
+            return Err(PtxError::new(format!("@{sym_name}: addresses in nvptx data must be 8-byte aligned in a whole number of 8-byte words")));
+        }
+        let mut words: Vec<String> = bytes.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap()).to_string()).collect();
+        for r in rs {
+            words[(r.offset / 8) as usize] = reloc_init(cx, sym_name, r)?;
+        }
+        return Ok(format!(".global .align {} .u64 {name}[{}] = {{{}}};\n", align.max(8), words.len(), words.join(", ")));
     }
     let align = align.max(1);
     let n = bytes.len().max(1);

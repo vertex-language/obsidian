@@ -1,4 +1,4 @@
-//! `f32` math: `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `pow`, `rsqrt`.
+//! Precise and fast math: `f32` here (`exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `tan`, `pow`, `rsqrt`), `f64` in `math64`.
 //!
 //! - **Fast** (`.fast`, or `fast_math`): PTX's approximate instructions (`ex2.approx`,
 //!   `lg2.approx`, `sin.approx`, `cos.approx`, `rsqrt.approx`), a few ulp near zero and
@@ -21,6 +21,9 @@ use obsidian_ir::{MathOp, Type};
 
 use crate::lower::{d, f, Fx, Rc, Reg};
 use crate::PtxError;
+
+mod math64;
+pub use math64::{TWO_OVER_PI64, TWO_OVER_PI64_SYM};
 
 // fdlibm e_exp.c
 const LN2HI: f64 = 6.93147180369123816490e-01;
@@ -474,18 +477,23 @@ impl Fx<'_, '_> {
 
     pub fn fmath(&mut self, v: ir::Value, node: &ir::InstNode) -> Result<(), PtxError> {
         let op = MathOp::from_raw(node.subop).ok_or_else(|| self.err("bad MathOp"))?;
-        if node.ty != Type::F32 {
-            return Err(self.err(format!("f64.{} is not supported on nvptx yet", op.as_str())));
+        if !matches!(node.ty, Type::F32 | Type::F64) {
+            return Err(self.err(format!("{:?}.{} is not supported on nvptx", node.ty, op.as_str())));
         }
         let fast = node.subop & MathOp::FAST != 0 || self.cx.opts.fast_math;
         let x = self.val(ir::Value(node.args[0]))?;
         let y = if op.arity() == 2 { Some(self.val(ir::Value(node.args[1]))?) } else { None };
+        if node.ty == Type::F64 {
+            let r = self.math_f64(op, x, y);
+            self.def(v, r);
+            return Ok(());
+        }
         let r = if fast { self.fast_math(op, x, y) } else { self.precise_math(op, x, y) };
         self.def(v, r);
         Ok(())
     }
 
-    fn fast_math(&mut self, op: MathOp, x: Reg, y: Option<Reg>) -> Reg {
+    pub(crate) fn fast_math(&mut self, op: MathOp, x: Reg, y: Option<Reg>) -> Reg {
         let r = self.reg(Rc::B32);
         let log2e = f(core::f32::consts::LOG2_E);
         let ln2 = f(core::f32::consts::LN_2);
@@ -521,7 +529,7 @@ impl Fx<'_, '_> {
         r
     }
 
-    fn precise_math(&mut self, op: MathOp, x: Reg, y: Option<Reg>) -> Reg {
+    pub(crate) fn precise_math(&mut self, op: MathOp, x: Reg, y: Option<Reg>) -> Reg {
         match op {
             MathOp::Exp => {
                 let xd = self.widen(x);

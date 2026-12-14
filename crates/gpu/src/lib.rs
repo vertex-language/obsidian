@@ -21,7 +21,7 @@ mod tests;
 use alloc::string::String;
 use core::fmt;
 
-pub use crate::reach::{reachable, Reach};
+pub use crate::reach::{data_relocs, reachable, Reach};
 pub use crate::reflect::{reflect, KernelReflection, ParamKind, ParamReflection};
 pub use crate::spaces::{incoming, infer_spaces, sym_space, Conflict, Spaces, SymSpace};
 

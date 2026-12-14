@@ -14,6 +14,13 @@
 //!   (`ld.global`, `ld.shared`…), and are generic where two spaces meet.
 //! - **Precise math** (`f32.exp`, `f32.sin`…) is computed in `f64` with fdlibm's algorithms,
 //!   since PTX has only approximate instructions; `.fast` math uses those instructions.
+//!   `f64` math is musl's and fdlibm's, with double-double logarithms for `pow`.
+//! - **`f16` and `bf16`** live in 16-bit registers: `f16` add/sub/mul/fma are native, the rest
+//!   is computed in `f32` and rounded once (bf16 conversions on `sm_75` and older are integer
+//!   round-to-nearest-even). **`v32`/`v64`/`v128`** are one, two or four `%rq` words; `f16`
+//!   lanes use `f16x2`, shuffles and swizzles `prmt`.
+//! - **Inline PTX** (`asm`, `global_asm`) is printed as written, `{N}` replaced by the
+//!   operand's register, constant, symbol or label.
 
 #![no_std]
 

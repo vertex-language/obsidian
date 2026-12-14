@@ -48,17 +48,62 @@ pub fn reachable(m: &Module) -> Result<Reach, GpuError> {
                     Opcode::PtrSym => (Sym(node.args[0]), true),
                     _ => continue,
                 };
-                if let SymKind::Function(ci) = m.symbols[sym.index()].1 {
-                    if by_address {
-                        address_taken[ci] = true;
+                match m.symbols[sym.index()].1 {
+                    SymKind::Function(ci) => {
+                        if by_address {
+                            address_taken[ci] = true;
+                        }
+                        if !seen[ci] {
+                            seen[ci] = true;
+                            stack.push(ci);
+                        }
                     }
-                    if !seen[ci] {
-                        seen[ci] = true;
-                        stack.push(ci);
+                    // Data holding function addresses (a table of function pointers): those
+                    // functions are reached, and called indirectly.
+                    SymKind::Const(_) | SymKind::Global(_) => {
+                        for ci in data_functions(m, sym) {
+                            address_taken[ci] = true;
+                            if !seen[ci] {
+                                seen[ci] = true;
+                                stack.push(ci);
+                            }
+                        }
                     }
+                    _ => {}
                 }
             }
         }
     }
     Ok(Reach { funcs: (0..n).filter(|&i| seen[i]).collect(), address_taken })
+}
+
+/// The relocations of data symbol `sym`: `(offset, target, addend)`.
+pub fn data_relocs(m: &Module, sym: Sym) -> &[obsidian_ir::DataReloc] {
+    match m.symbols[sym.index()].1 {
+        SymKind::Const(i) => &m.consts[i].relocs,
+        SymKind::Global(i) => &m.globals[i].relocs,
+        _ => &[],
+    }
+}
+
+/// The functions whose addresses data symbol `sym` holds, directly or through other data.
+fn data_functions(m: &Module, sym: Sym) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut seen = vec![false; m.symbols.len()];
+    let mut stack = vec![sym];
+    seen[sym.index()] = true;
+    while let Some(s) = stack.pop() {
+        for r in data_relocs(m, s) {
+            let t = r.sym;
+            match m.symbols[t.index()].1 {
+                SymKind::Function(ci) => out.push(ci),
+                SymKind::Const(_) | SymKind::Global(_) if !seen[t.index()] => {
+                    seen[t.index()] = true;
+                    stack.push(t);
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }

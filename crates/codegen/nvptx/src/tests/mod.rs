@@ -10,6 +10,7 @@
 //! turn the skips into failures.
 
 mod gpu_exec;
+mod halves_simd;
 mod lowering;
 
 extern crate std;
@@ -106,13 +107,14 @@ pub(super) fn ptxas_check(p: &PtxModule) {
         .arg(dir.join("k.cubin"))
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "ptxas: {}\n{}",
-        String::from_utf8_lossy(&out.stderr),
-        numbered(&p.text)
-    );
     let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() && err.contains("is not defined for option 'gpu-name'") {
+        // This ptxas is too new or too old for the SM (CUDA 13 dropped sm_70 and sm_72).
+        std::eprintln!("ptxas does not know sm_{}; not checked", p.sm);
+        return;
+    }
+    assert!(out.status.success(), "ptxas: {err}\n{}", numbered(&p.text));
 }
 
 fn numbered(text: &str) -> String {
@@ -155,6 +157,11 @@ pub(super) fn lower_for_gpu(body: &str, cap: u16) -> Option<PtxModule> {
 
 /// Runs `kernel`; returns the harness's `argI: ...` lines.
 pub(super) fn gpu_run(p: &PtxModule, kernel: &str, threads: u32, group: u32, args: &[&str]) -> Vec<String> {
+    gpu_run_dims(p, kernel, &threads.to_string(), &group.to_string(), args)
+}
+
+/// [`gpu_run`] with 2D or 3D sizes: `threads` and `group` are `N`, `NxM` or `NxMxK`.
+pub(super) fn gpu_run_dims(p: &PtxModule, kernel: &str, threads: &str, group: &str, args: &[&str]) -> Vec<String> {
     let dir = scratch(kernel);
     let src = dir.join("k.ptx");
     std::fs::write(&src, &p.text).unwrap();
@@ -162,8 +169,8 @@ pub(super) fn gpu_run(p: &PtxModule, kernel: &str, threads: u32, group: u32, arg
         .arg(harness())
         .arg(&src)
         .arg(kernel)
-        .arg(threads.to_string())
-        .arg(group.to_string())
+        .arg(threads)
+        .arg(group)
         .args(args)
         .output()
         .unwrap();

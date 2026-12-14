@@ -260,16 +260,16 @@ entry:
 
     let m = module_sm(
         r#"
-export kernel fn @k(%a: ptr(device, i8)) {
+export kernel fn @k(%a: ptr(device, f16)) {
 entry:
-    %one = i8.const 1
-    %o = i8.atomic.rmw.add.relaxed %a, %one
+    %one = f16.const 1.0
+    %o = f16.atomic.rmw.add.relaxed %a, %one
     ret
 }
 "#,
         75,
     );
-    let e = lower_module(&m, &PtxOptions::default()).err().expect("i8 atomic accepted");
+    let e = lower_module(&m, &PtxOptions::default()).err().expect("f16 atomic accepted");
     assert!(e.msg.contains("atomics"), "{e}");
 
     let mut m = module_sm(VECTOR_ADD, 75);

@@ -1,10 +1,13 @@
 //! Obsidian IR → PTX text lowering, split into focused submodules.
 
 mod arith;
+mod asm;
+mod half;
 mod inst;
 mod mem_call;
 mod module;
 mod regs;
+mod simd;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -20,7 +23,7 @@ use crate::PtxError;
 
 use self::module::DYN_SMEM;
 pub use self::module::{lower, Ctx};
-pub use self::regs::{bits, bty, d, f, fty, rc_of, sty, uty, Rc, Reg};
+pub use self::regs::{bits, bty, d, f, fty, is_half, is_vec, rc_of, sty, uty, Rc, Reg};
 
 // ---- one function -----------------------------------------------------------------------
 
@@ -30,7 +33,7 @@ pub struct Fx<'c, 'a> {
     pub func: &'a ir::Function,
     pub name: String,
     pub kernel: bool,
-    regs: [u32; 4],
+    regs: [u32; 5],
     pub vals: Vec<Option<Reg>>,
     pub body: Vec<String>,
     locals: Vec<String>,
@@ -38,7 +41,7 @@ pub struct Fx<'c, 'a> {
     block_labels: Vec<String>,
     reachable: Vec<bool>,
     /// Types that differ from the node's: a direct call's result has its callee's type.
-    ty_over: BTreeMap<u32, Type>,
+    pub(super) ty_over: BTreeMap<u32, Type>,
 }
 
 fn successors(func: &ir::Function, b: usize) -> Vec<usize> {
@@ -96,7 +99,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             func,
             name,
             kernel: func.attrs.kernel.is_some(),
-            regs: [0; 4],
+            regs: [0; 5],
             vals: vec![None; func.insts.len() + 1],
             body: Vec::new(),
             locals: Vec::new(),
@@ -113,7 +116,13 @@ impl<'c, 'a> Fx<'c, 'a> {
     }
 
     pub fn reg(&mut self, c: Rc) -> Reg {
-        let i = c as usize;
+        let i = c.pool();
+        if c.words() > 0 {
+            // Vectors take consecutive words of the `%rq` pool, numbered from 0.
+            let n = self.regs[i];
+            self.regs[i] += c.words();
+            return Reg { c, n };
+        }
         self.regs[i] += 1;
         Reg { c, n: self.regs[i] }
     }
@@ -337,12 +346,68 @@ impl<'c, 'a> Fx<'c, 'a> {
         Ok(())
     }
 
-    /// The `.param` type of a device-function parameter or result.
-    fn abi_ty(t: Type) -> &'static str {
+    /// The `.param` type of a device-function parameter or result (scalars).
+    pub(super) fn abi_ty(t: Type) -> &'static str {
         match t {
             Type::I64 | Type::F64 | Type::Ptr => "b64",
             _ => "b32",
         }
+    }
+
+    /// A `.param` declaration of type `t` named `name`, without `.param`: `.b32 x`, or a
+    /// byte array for `v64` / `v128`, as CUDA passes `float2` / `float4`.
+    pub(super) fn abi_decl(t: Type, name: &str) -> String {
+        match t {
+            Type::V64 => format!(".align 8 .b8 {name}[8]"),
+            Type::V128 => format!(".align 16 .b8 {name}[16]"),
+            _ => format!(".{} {name}", Self::abi_ty(t)),
+        }
+    }
+
+    /// `st.param` of `x` (type `t`) into `name`: `i1`, `i8`, `i16` and 16-bit floats widen to 32
+    /// bits, as CUDA promotes them.
+    pub(super) fn abi_store(&mut self, name: &str, t: Type, x: Reg) {
+        match t {
+            Type::I1 => {
+                let w = self.pred_to_int(x, Rc::B32, false);
+                self.op(format!("st.param.b32 [{name}], {w}"));
+            }
+            Type::I8 | Type::I16 | Type::F16 | Type::Bf16 => {
+                let w = self.reg(Rc::B32);
+                self.op(format!("cvt.u32.u16 {w}, {x}"));
+                self.op(format!("st.param.b32 [{name}], {w}"));
+            }
+            Type::V64 | Type::V128 => self.op(format!("st.param.v{}.b32 [{name}], {x}", x.c.words())),
+            _ => self.op(format!("st.param.{} [{name}], {x}", Self::abi_ty(t))),
+        }
+    }
+
+    /// `ld.param` of a value of type `t` from `name`, into a new register.
+    pub(super) fn abi_load(&mut self, name: &str, t: Type) -> Result<Reg, PtxError> {
+        Ok(match t {
+            Type::I1 => {
+                let b = self.reg(Rc::B32);
+                self.op(format!("ld.param.b32 {b}, [{name}]"));
+                self.int_to_pred(&b.to_string(), Rc::B32)
+            }
+            Type::I8 | Type::I16 | Type::F16 | Type::Bf16 => {
+                let b = self.reg(Rc::B32);
+                self.op(format!("ld.param.b32 {b}, [{name}]"));
+                let r = self.reg(Rc::B16);
+                self.op(format!("cvt.u16.u32 {r}, {b}"));
+                r
+            }
+            Type::V64 | Type::V128 => {
+                let r = self.reg_for(t)?;
+                self.op(format!("ld.param.v{}.b32 {r}, [{name}]", r.c.words()));
+                r
+            }
+            _ => {
+                let r = self.reg_for(t)?;
+                self.op(format!("ld.param.{} {r}, [{name}]", Self::abi_ty(t)));
+                r
+            }
+        })
     }
 
     fn params(&mut self) -> Result<(), PtxError> {
@@ -364,6 +429,8 @@ impl<'c, 'a> Fx<'c, 'a> {
                                 continue;
                             }
                             Type::I8 => self.op(format!("ld.param.u8 {r}, [{pname}]")),
+                            Type::V64 | Type::V128 => self.op(format!("ld.param.v{}.b32 {r}, [{pname}]", r.c.words())),
+                            Type::V32 => self.op(format!("ld.param.b32 {r}, [{pname}]")),
                             t => self.op(format!("ld.param.{} {r}, [{pname}]", bty(t))),
                         }
                         r
@@ -393,25 +460,8 @@ impl<'c, 'a> Fx<'c, 'a> {
             for (i, &t) in self.func.param_types.iter().enumerate() {
                 let v = entry[i];
                 let pname = format!("{}_param_{i}", self.name);
-                let abi = Self::abi_ty(t);
-                match t {
-                    Type::I1 => {
-                        let b = self.reg(Rc::B32);
-                        self.op(format!("ld.param.b32 {b}, [{pname}]"));
-                        let p = self.int_to_pred(&b.to_string(), Rc::B32);
-                        self.def(v, p);
-                    }
-                    Type::I8 | Type::I16 => {
-                        let b = self.reg(Rc::B32);
-                        self.op(format!("ld.param.b32 {b}, [{pname}]"));
-                        let r = self.defnew(v)?;
-                        self.op(format!("cvt.u16.u32 {r}, {b}"));
-                    }
-                    _ => {
-                        let r = self.defnew(v)?;
-                        self.op(format!("ld.param.{abi} {r}, [{pname}]"));
-                    }
-                }
+                let r = self.abi_load(&pname, t)?;
+                self.def(v, r);
             }
         }
         Ok(())
@@ -429,31 +479,40 @@ impl<'c, 'a> Fx<'c, 'a> {
                     MemSpace::Generic => match p.elem {
                         Type::I1 | Type::I8 => String::from(".u8"),
                         Type::I16 => String::from(".u16"),
+                        Type::F16 | Type::Bf16 => String::from(".b16"),
                         Type::I32 => String::from(".u32"),
+                        Type::V32 => String::from(".b32"),
                         Type::I64 => String::from(".u64"),
                         Type::F32 => String::from(".f32"),
                         Type::F64 => String::from(".f64"),
+                        Type::V64 | Type::V128 => String::new(),
                         _ => String::from(".u64"),
                     },
                     _ => {
-                        let align = (bits(p.elem).max(8) / 8).max(1);
+                        let align = (bits(p.elem).max(8) / 8).clamp(1, 16);
                         format!(".u64 .ptr .global .align {align}")
                     }
                 };
                 head.push_str(if first { "\n" } else { ",\n" });
                 first = false;
-                let _ = write!(head, "\t.param {decl} {}_param_{i}", self.name);
+                let pname = format!("{}_param_{i}", self.name);
+                if decl.is_empty() {
+                    // float2 / float4 by value: a byte array aligned like the vector.
+                    let _ = write!(head, "\t.param {}", Self::abi_decl(p.elem, &pname));
+                } else {
+                    let _ = write!(head, "\t.param {decl} {pname}");
+                }
             }
             head.push_str(if first { ")" } else { "\n)" });
         } else {
             head.push_str(".func ");
             if let Some(&t) = self.func.return_types.first() {
-                let _ = write!(head, "(.param .{} func_retval0) ", Self::abi_ty(t));
+                let _ = write!(head, "(.param {}) ", Self::abi_decl(t, "func_retval0"));
             }
             let _ = write!(head, "{}(", self.name);
             for (i, &t) in self.func.param_types.iter().enumerate() {
                 head.push_str(if i == 0 { "\n" } else { ",\n" });
-                let _ = write!(head, "\t.param .{} {}_param_{i}", Self::abi_ty(t), self.name);
+                let _ = write!(head, "\t.param {}", Self::abi_decl(t, &format!("{}_param_{i}", self.name)));
             }
             head.push_str(if self.func.param_types.is_empty() { ")" } else { "\n)" });
         }
@@ -468,10 +527,13 @@ impl<'c, 'a> Fx<'c, 'a> {
             let _ = writeln!(text, "\t{l}");
         }
         for (c, prefix) in [(Rc::Pred, ".pred \t%p"), (Rc::B16, ".b16 \t%rs"), (Rc::B32, ".b32 \t%r"), (Rc::B64, ".b64 \t%rd")] {
-            let n = self.regs[c as usize];
+            let n = self.regs[c.pool()];
             if n > 0 {
                 let _ = writeln!(text, "\t.reg {prefix}<{}>;", n + 1);
             }
+        }
+        if self.regs[Rc::V4.pool()] > 0 {
+            let _ = writeln!(text, "\t.reg .b32 \t%rq<{}>;", self.regs[Rc::V4.pool()]);
         }
         text.push('\n');
         for l in &self.body {
@@ -516,6 +578,12 @@ impl<'c, 'a> Fx<'c, 'a> {
             Rc::B16 => "b16",
             Rc::B32 => "b32",
             Rc::B64 => "b64",
+            Rc::V1 | Rc::V2 | Rc::V4 => {
+                for i in 0..d.c.words() {
+                    self.op(format!("mov.b32 {}, {}", d.word(i), s.word(i)));
+                }
+                return;
+            }
         };
         self.op(format!("mov.{t} {d}, {s}"));
     }

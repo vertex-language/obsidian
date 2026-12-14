@@ -41,6 +41,8 @@ pub enum Feature {
     ActiveMask,
     /// `alloca`, for `stack.alloc_dyn`.
     Alloca,
+    /// `nanosleep`, for `spin_hint`.
+    NanoSleep,
 }
 
 impl Feature {
@@ -48,6 +50,7 @@ impl Feature {
         match self {
             Self::ActiveMask => (6, 2),
             Self::Alloca => (7, 3),
+            Self::NanoSleep => (6, 3),
         }
     }
 
@@ -55,6 +58,7 @@ impl Feature {
         match self {
             Self::ActiveMask => "warp operations (activemask)",
             Self::Alloca => "stack.alloc_dyn (alloca)",
+            Self::NanoSleep => "spin_hint (nanosleep)",
         }
     }
 }

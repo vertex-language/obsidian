@@ -16,6 +16,9 @@ impl Fx<'_, '_> {
         let a0 = ir::Value(node.args[0]);
         let a1 = ir::Value(node.args[1]);
         let t = node.ty;
+        if self.half_inst(v, node)? || self.vec_inst(v, node)? {
+            return Ok(());
+        }
         match node.op {
             O::Tombstone | O::BlockParam | O::ResultProj | O::MemPrefetch => {}
             O::Const => {
@@ -80,7 +83,8 @@ impl Fx<'_, '_> {
                 self.cx.need(Feature::Alloca);
                 let n = self.val(a0)?;
                 let n64 = self.widen64(n, self.ty_of(a0), false);
-                let align = (node.aux16 as u16).max(8);
+                // `args[1]` is the alignment (the builder makes it at least 16).
+                let align = node.args[1].max(8);
                 let raw = self.reg(Rc::B64);
                 self.op(format!("alloca.u64 {raw}, {n64}, {align}"));
                 let s = self.space(v);
@@ -266,29 +270,7 @@ impl Fx<'_, '_> {
                 let x = self.val(a0)?;
                 let ft = fty(self.ty_of(a0));
                 let r = self.defnew(v)?;
-                match t {
-                    Type::I32 | Type::I64 => {
-                        let it = if signed { sty(t) } else { uty(t) };
-                        // cvt.rzi saturates, and maps NaN to 0.
-                        self.op(format!("cvt.rzi.{it}.{ft} {r}, {x}"));
-                    }
-                    Type::I8 | Type::I16 => {
-                        let w = self.reg(Rc::B32);
-                        let it = if signed { "s32" } else { "u32" };
-                        self.op(format!("cvt.rzi.{it}.{ft} {w}, {x}"));
-                        let (lo, hi) = match (t, signed) {
-                            (Type::I8, true) => (-128, 127),
-                            (Type::I8, false) => (0, 255),
-                            (_, true) => (-32768, 32767),
-                            _ => (0, 65535),
-                        };
-                        let c = self.reg(Rc::B32);
-                        self.op(format!("max.{it} {c}, {w}, {lo}"));
-                        self.op(format!("min.{it} {c}, {c}, {hi}"));
-                        self.op(format!("cvt.u16.u32 {r}, {c}"));
-                    }
-                    _ => return Err(self.err("float to i1 conversion")),
-                }
+                self.float_to_int(r, x, ft, t, signed)?;
             }
             O::FloatPromote => {
                 let x = self.val(a0)?;
@@ -410,6 +392,9 @@ impl Fx<'_, '_> {
                 let tb = self.func.br_tables[node.args[1] as usize].clone();
                 let xt = self.ty_of(a0);
                 let x = self.clean_val(a0, false)?;
+                if self.jump_table(&tb, xt, &x)? {
+                    return Ok(());
+                }
                 for &(val, bb) in &tb.cases {
                     let l = self.block_label(bb.index())?;
                     let p = self.reg(Rc::Pred);
@@ -427,16 +412,7 @@ impl Fx<'_, '_> {
                     [r] => {
                         let rt = self.ty_of(*r);
                         let x = self.val(*r)?;
-                        let s = match rt {
-                            Type::I1 => self.pred_to_int(x, Rc::B32, false).to_string(),
-                            Type::I8 | Type::I16 => {
-                                let w = self.reg(Rc::B32);
-                                self.op(format!("cvt.u32.u16 {w}, {x}"));
-                                w.to_string()
-                            }
-                            _ => x.to_string(),
-                        };
-                        self.op(format!("st.param.{} [func_retval0], {s}", Self::abi_ty(rt)));
+                        self.abi_store("func_retval0", rt, x);
                     }
                     _ => return Err(self.err("nvptx functions return at most one value")),
                 }
@@ -447,8 +423,117 @@ impl Fx<'_, '_> {
                 self.op("exit");
             }
             O::Gpu => self.gpu(v, node)?,
+            O::InlineAsm => self.inline_asm(v, node)?,
+            O::SpinHint => {
+                self.cx.need(Feature::NanoSleep);
+                self.op("nanosleep.u32 32");
+            }
+            O::Clmul => self.clmul(v, node)?,
             other => return Err(self.err(format!("`{}` is not supported on nvptx yet", other.op_name()))),
         }
+        Ok(())
+    }
+
+    /// `r` (integer type `t`) = float `x` (PTX type `ft`) rounded toward zero, saturating, NaN
+    /// to 0.
+    pub(super) fn float_to_int(&mut self, r: super::Reg, x: super::Reg, ft: &str, t: Type, signed: bool) -> Result<(), PtxError> {
+        match t {
+            Type::I32 | Type::I64 => {
+                let it = if signed { sty(t) } else { uty(t) };
+                // cvt.rzi saturates, and maps NaN to 0.
+                self.op(format!("cvt.rzi.{it}.{ft} {r}, {x}"));
+            }
+            Type::I8 | Type::I16 => {
+                let w = self.reg(Rc::B32);
+                let it = if signed { "s32" } else { "u32" };
+                self.op(format!("cvt.rzi.{it}.{ft} {w}, {x}"));
+                let (lo, hi) = match (t, signed) {
+                    (Type::I8, true) => (-128, 127),
+                    (Type::I8, false) => (0, 255),
+                    (_, true) => (-32768, 32767),
+                    _ => (0, 65535),
+                };
+                let c = self.reg(Rc::B32);
+                self.op(format!("max.{it} {c}, {w}, {lo}"));
+                self.op(format!("min.{it} {c}, {c}, {hi}"));
+                self.op(format!("cvt.u16.u32 {r}, {c}"));
+            }
+            _ => return Err(self.err("float to i1 conversion")),
+        }
+        Ok(())
+    }
+
+    /// A dense `br_table` as `brx.idx` over a `.branchtargets` list; `false` if the cases are
+    /// too few or too spread out, and a compare chain is better.
+    fn jump_table(&mut self, tb: &ir::BrTableData, xt: Type, x: &str) -> Result<bool, PtxError> {
+        let mask = if bits(xt) >= 64 { u64::MAX } else { (1u64 << bits(xt)) - 1 };
+        let vals: alloc::vec::Vec<u64> = tb.cases.iter().map(|&(v, _)| v & mask).collect();
+        if vals.len() < 4 {
+            return Ok(false);
+        }
+        let (lo, hi) = (*vals.iter().min().unwrap(), *vals.iter().max().unwrap());
+        let span = hi - lo + 1;
+        if span > 1024 || span > 4 * vals.len() as u64 {
+            return Ok(false);
+        }
+        let default = self.block_label(tb.default_bb.index())?;
+        let mut targets = alloc::vec![default.clone(); span as usize];
+        // The first case with a value wins, as in the compare chain.
+        for (i, &(_, bb)) in tb.cases.iter().enumerate().rev() {
+            targets[(vals[i] - lo) as usize] = self.block_label(bb.index())?;
+        }
+        // idx = x - lo, unsigned; out of range goes to the default.
+        let wide = bits(xt) > 32;
+        let (d, p, idx) = (self.reg(if wide { Rc::B64 } else { Rc::B32 }), self.reg(Rc::Pred), self.reg(Rc::B32));
+        if wide {
+            self.op(format!("sub.s64 {d}, {x}, {lo}"));
+            self.op(format!("setp.ge.u64 {p}, {d}, {span}"));
+            self.op(format!("@{p} bra {default}"));
+            self.op(format!("cvt.u32.u64 {idx}, {d}"));
+        } else {
+            let x32 = self.to_u32(x, xt);
+            self.op(format!("sub.s32 {d}, {x32}, {}", lo as u32 as i32));
+            self.op(format!("setp.ge.u32 {p}, {d}, {span}"));
+            self.op(format!("@{p} bra {default}"));
+            self.mov(idx, d);
+        }
+        let tab = self.new_label();
+        self.raw(&format!("{tab}: .branchtargets {};", targets.join(", ")));
+        self.op(format!("brx.idx {idx}, {tab}"));
+        Ok(true)
+    }
+
+    /// `clmul`: carry-less multiplication, the low bits. A loop over `b`'s bits.
+    fn clmul(&mut self, v: ir::Value, node: &ir::InstNode) -> Result<(), PtxError> {
+        let t = node.ty;
+        let a = self.val(ir::Value(node.args[0]))?;
+        let b = self.rhs(node)?;
+        let r = self.defnew(v)?;
+        if t == Type::I1 {
+            self.op(format!("and.pred {r}, {a}, {b}"));
+            return Ok(());
+        }
+        let c = rc_of(t).unwrap();
+        let bt = bty(t);
+        let (aa, bb, tmp, bit, n, p, q) =
+            (self.reg(c), self.reg(c), self.reg(c), self.reg(c), self.reg(Rc::B32), self.reg(Rc::Pred), self.reg(Rc::Pred));
+        self.op(format!("mov.{bt} {r}, 0"));
+        self.op(format!("mov.{bt} {aa}, {a}"));
+        self.op(format!("mov.{bt} {bb}, {b}"));
+        self.op(format!("mov.u32 {n}, {}", bits(t)));
+        let (top, done) = (self.new_label(), self.new_label());
+        self.label(&top);
+        self.op(format!("setp.eq.u32 {p}, {n}, 0"));
+        self.op(format!("@{p} bra {done}"));
+        self.op(format!("and.{bt} {bit}, {bb}, 1"));
+        self.op(format!("setp.ne.{bt} {q}, {bit}, 0"));
+        self.op(format!("xor.{bt} {tmp}, {r}, {aa}"));
+        self.op(format!("selp.{bt} {r}, {tmp}, {r}, {q}"));
+        self.op(format!("shl.{bt} {aa}, {aa}, 1"));
+        self.op(format!("shr.{} {bb}, {bb}, 1", uty(t)));
+        self.op(format!("sub.u32 {n}, {n}, 1"));
+        self.op(format!("bra {top}"));
+        self.label(&done);
         Ok(())
     }
 }
