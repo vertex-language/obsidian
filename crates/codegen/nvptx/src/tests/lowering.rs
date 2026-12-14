@@ -346,3 +346,59 @@ entry:
         ],
     );
 }
+
+/// A device function with two results (a Rust `Option<i32>` or slice comes back as a pair)
+/// returns them in one byte array, as LLVM returns a struct, each at its own alignment.
+pub(super) const PAIRS_SRC: &str = r#"
+module @pairs
+target arch=nvptx64, os=cuda, abi=none
+
+fn @split(%x: i32) -> (i8, i32) {
+entry:
+    %t = i8.trunc %x
+    %one = i32.const 1
+    %y = i32.add %x, %one
+    ret %t, %y
+}
+
+fn @wide(%x: i32) -> (i32, i64) {
+entry:
+    %w = i64.ext.s %x
+    %a, %b = call @split(%x) -> (i8, i32)
+    ret %b, %w
+}
+
+export kernel fn @pairs(%out: ptr(device, i64)) {
+entry:
+    %tid = gpu.thread_id.x
+    %a, %b = call @wide(%tid) -> (i32, i64)
+    %c = i64.ext.s %a
+    %s = i64.add %c, %b
+    %eight = i64.const 8
+    %t64 = i64.ext.u %tid
+    %off = i64.mul %t64, %eight
+    %p = ptr.add %out, %off
+    i64.store %p, %s
+    ret
+}
+"#;
+
+#[test]
+fn two_results_return_in_one_byte_array() {
+    let p = lower(PAIRS_SRC);
+    assert_has(
+        &p.text,
+        &[
+            ".func (.param .align 4 .b8 func_retval0[8]) split(",
+            "st.param.b32 [func_retval0+0], %r",
+            "st.param.b32 [func_retval0+4], %r",
+            ".func (.param .align 8 .b8 func_retval0[16]) wide(",
+            ".param .align 4 .b8 retval0[8];",
+            "ld.param.b32 %r",
+            ", [retval0+4];",
+            "st.param.b64 [func_retval0+8], %rd",
+            ".param .align 8 .b8 retval0[16];",
+            ", [retval0+8];",
+        ],
+    );
+}

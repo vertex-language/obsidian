@@ -232,15 +232,16 @@ impl Fx<'_, '_> {
     // ---- calls ------------------------------------------------------------------------
 
     pub(super) fn call(&mut self, v: ir::Value, node: &ir::InstNode, indirect: bool) -> Result<(), PtxError> {
-        if node.has_second_result() {
-            return Err(self.err("calls with two results are not supported on nvptx yet"));
-        }
         let tail = matches!(node.op, Opcode::TailCall | Opcode::TailCallIndirect);
         let args = self.func.value_lists[node.args[1] as usize].clone();
-        let (target, param_tys, ret_ty) = if indirect {
+        // The results: the node's own, then its second (two results come
+        // back in one byte array, `ret_layout`).
+        let second = node.has_second_result().then(|| self.ty_of(ir::Value(v.0 + 1)));
+        let (target, param_tys, ret_tys) = if indirect {
             let f = self.val(ir::Value(node.args[0]))?;
             let tys: Vec<Type> = args.iter().map(|&a| self.ty_of(a)).collect();
-            (f.to_string(), tys, (node.ty != Type::Void).then_some(node.ty))
+            let rets: Vec<Type> = (node.ty != Type::Void).then_some(node.ty).into_iter().chain(second).collect();
+            (f.to_string(), tys, rets)
         } else {
             let sym = node.args[0] as usize;
             let SymKind::Function(ci) = self.cx.ir.symbols[sym].1 else {
@@ -250,8 +251,11 @@ impl Fx<'_, '_> {
             if callee.attrs.kernel.is_some() {
                 return Err(self.err("a kernel cannot be called"));
             }
-            (self.cx.fn_names[ci].clone(), callee.param_types.clone(), callee.return_types.first().copied())
+            (self.cx.fn_names[ci].clone(), callee.param_types.clone(), callee.return_types.clone())
         };
+        if ret_tys.len() > 2 || (second.is_some() && ret_tys.len() != 2) {
+            return Err(self.err("a call's results don't match its callee's"));
+        }
         self.raw("{");
         let mut names = Vec::new();
         for (i, &a) in args.iter().enumerate() {
@@ -262,16 +266,16 @@ impl Fx<'_, '_> {
             self.abi_store(&name, pt, x);
             names.push(name);
         }
-        if let Some(rt) = ret_ty {
-            self.op(format!(".param {}", Self::abi_decl(rt, "retval0")));
+        if !ret_tys.is_empty() {
+            self.op(format!(".param {}", Self::ret_decl(&ret_tys, "retval0")));
         }
-        let ret = if ret_ty.is_some() { "(retval0), " } else { "" };
+        let ret = if ret_tys.is_empty() { "" } else { "(retval0), " };
         let list = names.join(", ");
         if indirect {
             let proto = format!("prototype_{}_{}", self.fi, v.0);
             let mut s = format!("{proto} : .callprototype ");
-            if let Some(rt) = ret_ty {
-                let _ = write!(s, "(.param {}) ", Self::abi_decl(rt, "_"));
+            if !ret_tys.is_empty() {
+                let _ = write!(s, "(.param {}) ", Self::ret_decl(&ret_tys, "_"));
             }
             s.push_str("_ (");
             for (i, &pt) in param_tys.iter().enumerate() {
@@ -286,16 +290,22 @@ impl Fx<'_, '_> {
         } else {
             self.op(format!("call {ret}{target}, ({list})"));
         }
-        if let Some(rt) = ret_ty {
-            self.ty_over.insert(v.0, rt);
-            let r = self.abi_load("retval0", rt)?;
-            self.def(v, r);
+        let (offsets, _, _) = Self::ret_layout(&ret_tys);
+        for (i, (&rt, &off)) in ret_tys.iter().zip(&offsets).enumerate() {
+            let rv = ir::Value(v.0 + i as u32);
+            self.ty_over.insert(rv.0, rt);
+            let at = if ret_tys.len() == 1 { "retval0".to_string() } else { format!("retval0+{off}") };
+            let r = self.abi_load(&at, rt)?;
+            self.def(rv, r);
         }
         self.raw("}");
         if tail {
-            if let (Some(_), false) = (ret_ty, self.kernel) {
-                let r = self.val(v)?;
-                self.abi_store("func_retval0", ret_ty.unwrap(), r);
+            if !self.kernel {
+                for (i, (&rt, &off)) in ret_tys.iter().zip(&offsets).enumerate() {
+                    let r = self.val(ir::Value(v.0 + i as u32))?;
+                    let at = if ret_tys.len() == 1 { "func_retval0".to_string() } else { format!("func_retval0+{off}") };
+                    self.abi_store(&at, rt, r);
+                }
             }
             self.op("ret");
         }

@@ -414,7 +414,15 @@ impl Fx<'_, '_> {
                         let x = self.val(*r)?;
                         self.abi_store("func_retval0", rt, x);
                     }
-                    _ => return Err(self.err("nvptx functions return at most one value")),
+                    rs => {
+                        // Several results: one byte array (`ret_layout`).
+                        let tys: crate::Vec<Type> = rs.iter().map(|&r| self.ty_of(r)).collect();
+                        let (offsets, _, _) = Self::ret_layout(&tys);
+                        for ((&r, &t), off) in rs.iter().zip(&tys).zip(offsets) {
+                            let x = self.val(r)?;
+                            self.abi_store(&format!("func_retval0+{off}"), t, x);
+                        }
+                    }
                 }
                 self.op("ret");
             }

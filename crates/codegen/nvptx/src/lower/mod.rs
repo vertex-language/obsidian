@@ -364,6 +364,39 @@ impl<'c, 'a> Fx<'c, 'a> {
         }
     }
 
+    /// Where each of several results goes in a function's one return
+    /// `.param` (a byte array, as LLVM returns a struct): their offsets,
+    /// and the array's size and alignment. Each value takes its `.param`
+    /// size (`abi_ty`, or 8 / 16 for vectors), aligned to it.
+    pub(super) fn ret_layout(tys: &[Type]) -> (Vec<u32>, u32, u32) {
+        let (mut offsets, mut end, mut align) = (Vec::new(), 0u32, 4u32);
+        for &t in tys {
+            let size = match t {
+                Type::V128 => 16,
+                Type::V64 => 8,
+                t if Self::abi_ty(t) == "b64" => 8,
+                _ => 4,
+            };
+            end = end.div_ceil(size) * size;
+            offsets.push(end);
+            end += size;
+            align = align.max(size);
+        }
+        (offsets, end.div_ceil(align) * align, align)
+    }
+
+    /// The return `.param` declaration for `tys`, without `.param`: one
+    /// value as `abi_decl`, several as a byte array (`ret_layout`).
+    pub(super) fn ret_decl(tys: &[Type], name: &str) -> String {
+        match tys {
+            [t] => Self::abi_decl(*t, name),
+            _ => {
+                let (_, size, align) = Self::ret_layout(tys);
+                format!(".align {align} .b8 {name}[{size}]")
+            }
+        }
+    }
+
     /// `st.param` of `x` (type `t`) into `name`: `i1`, `i8`, `i16` and 16-bit floats widen to 32
     /// bits, as CUDA promotes them.
     pub(super) fn abi_store(&mut self, name: &str, t: Type, x: Reg) {
@@ -506,8 +539,8 @@ impl<'c, 'a> Fx<'c, 'a> {
             head.push_str(if first { ")" } else { "\n)" });
         } else {
             head.push_str(".func ");
-            if let Some(&t) = self.func.return_types.first() {
-                let _ = write!(head, "(.param {}) ", Self::abi_decl(t, "func_retval0"));
+            if !self.func.return_types.is_empty() {
+                let _ = write!(head, "(.param {}) ", Self::ret_decl(&self.func.return_types, "func_retval0"));
             }
             let _ = write!(head, "{}(", self.name);
             for (i, &t) in self.func.param_types.iter().enumerate() {

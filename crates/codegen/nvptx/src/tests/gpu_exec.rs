@@ -524,3 +524,11 @@ fn gpu_math64() {
     std::eprintln!("f64 math, worst ulp over {n} inputs: {:?}", names.iter().zip(worst).collect::<Vec<_>>());
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.iter().take(60).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+#[test]
+fn gpu_two_results() {
+    let Some(p) = lower_for_gpu(super::lowering::PAIRS_SRC, 120) else { return };
+    let out = gpu_run(&p, "pairs", 4, 4, &["zero:i64:4"]);
+    // (i + 1) + i at every thread's index.
+    assert_eq!(out[0], "arg0: 1,3,5,7");
+}
