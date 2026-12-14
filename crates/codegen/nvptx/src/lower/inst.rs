@@ -427,7 +427,9 @@ impl Fx<'_, '_> {
                 self.op("ret");
             }
             O::Trap => {
-                self.op("trap");
+                if node.subop != obsidian_ir::TrapReason::ThreadExit as u8 {
+                    self.op("trap");
+                }
                 self.op("exit");
             }
             O::Gpu => self.gpu(v, node)?,

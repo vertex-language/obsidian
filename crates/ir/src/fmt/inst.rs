@@ -564,6 +564,7 @@ impl Function {
                             1 => TrapReason::BoundsCheck,
                             2 => TrapReason::IntOverflow,
                             3 => TrapReason::DivByZero,
+                            5 => TrapReason::ThreadExit,
                             _ => TrapReason::Abort,
                         };
                         write!(f, "trap {}", reason.as_str())?;

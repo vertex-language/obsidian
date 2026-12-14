@@ -328,9 +328,11 @@ impl Fx<'_, '_> {
                 self.push(Inst::new(Op::Ret, void, ops));
             }
             O::Trap => {
-                // A GPU cannot trap. In a kernel/shader, a trap ends the thread; elsewhere it is unreachable.
+                // A GPU cannot trap. In a kernel/shader (or an explicit thread exit), return
+                // cleanly so preceding stores to an error record aren't treated as UB; elsewhere
+                // it is unreachable.
                 let void = self.void();
-                if self.kernel {
+                if self.kernel || node.subop == obsidian_ir::TrapReason::ThreadExit as u8 {
                     let rt = self.f.ret;
                     let rops = if rt == void { Vec::new() } else { vec![self.cx.m.zero(rt)] };
                     self.push(Inst::new(Op::Ret, void, rops));

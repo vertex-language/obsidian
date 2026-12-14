@@ -238,6 +238,8 @@ pub enum TrapReason {
     IntOverflow = 2,
     DivByZero   = 3,
     Abort       = 4,
+    /// End only the current GPU thread without raising a hardware trap.
+    ThreadExit  = 5,
 }
 
 impl TrapReason {
@@ -248,6 +250,7 @@ impl TrapReason {
             Self::IntOverflow => "int_overflow",
             Self::DivByZero   => "div_by_zero",
             Self::Abort       => "abort",
+            Self::ThreadExit  => "thread_exit",
         }
     }
 }

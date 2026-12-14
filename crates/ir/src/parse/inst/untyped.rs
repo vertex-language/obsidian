@@ -189,6 +189,7 @@ pub(super) fn parse_untyped_inst(
                 "int_overflow" => TrapReason::IntOverflow,
                 "div_by_zero" => TrapReason::DivByZero,
                 "abort" => TrapReason::Abort,
+                "thread_exit" => TrapReason::ThreadExit,
                 _ => TrapReason::Unreachable,
             };
             func.trap(reason);
