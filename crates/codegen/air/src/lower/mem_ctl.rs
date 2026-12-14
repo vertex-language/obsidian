@@ -404,6 +404,46 @@ impl Fx<'_, '_> {
                 let zero = self.int_const(t, 0)?;
                 (s, self.icmp(Pred::Slt, z, zero))
             }
+            _ if bits == 64 => {
+                // No 128-bit type: the high half from 32-bit halves,
+                // a = ah·2³² + al, b = bh·2³² + bl (Hacker's Delight 8-2).
+                let signed = matches!(node.op, O::MulWideS | O::MulOvfS);
+                let mask = self.int_const(t, 0xFFFF_FFFF)?;
+                let k32 = self.int_const(t, 32)?;
+                let (al, ah) = (self.bin(Op::And, ty, a, mask), self.bin(Op::LShr, ty, a, k32));
+                let (bl, bh) = (self.bin(Op::And, ty, b, mask), self.bin(Op::LShr, ty, b, k32));
+                let t0 = self.bin(Op::Mul, ty, al, bl);
+                let k0 = self.bin(Op::LShr, ty, t0, k32);
+                let t1 = self.bin(Op::Mul, ty, ah, bl);
+                let t1 = self.bin(Op::Add, ty, t1, k0);
+                let w1 = self.bin(Op::And, ty, t1, mask);
+                let w2 = self.bin(Op::LShr, ty, t1, k32);
+                let t2 = self.bin(Op::Mul, ty, al, bh);
+                let t2 = self.bin(Op::Add, ty, t2, w1);
+                let k2 = self.bin(Op::LShr, ty, t2, k32);
+                let hh = self.bin(Op::Mul, ty, ah, bh);
+                let hi = self.bin(Op::Add, ty, hh, w2);
+                let mut hi = self.bin(Op::Add, ty, hi, k2);
+                let lo = self.bin(Op::Mul, ty, a, b);
+                let k63 = self.int_const(t, 63)?;
+                if signed {
+                    // The signed high half: subtract b where a < 0, and a where b < 0.
+                    let sa = self.bin(Op::AShr, ty, a, k63);
+                    let sb = self.bin(Op::AShr, ty, b, k63);
+                    let ca = self.bin(Op::And, ty, sa, b);
+                    let cb = self.bin(Op::And, ty, sb, a);
+                    hi = self.bin(Op::Sub, ty, hi, ca);
+                    hi = self.bin(Op::Sub, ty, hi, cb);
+                }
+                match node.op {
+                    O::MulWideS | O::MulWideU => (lo, hi),
+                    // Overflow iff the high half isn't the low half's sign (zero, unsigned).
+                    _ => {
+                        let want = if signed { self.bin(Op::AShr, ty, lo, k63) } else { self.int_const(t, 0)? };
+                        (lo, self.icmp(Pred::Ne, hi, want))
+                    }
+                }
+            }
             _ => {
                 // Multiply in twice the width.
                 let wide_t = match bits {

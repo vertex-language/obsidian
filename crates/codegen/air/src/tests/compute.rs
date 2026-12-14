@@ -434,3 +434,58 @@ entry:
     }
 }
 
+
+/// 64-bit `mul.ovf` and `mul.wide`, which AIR builds from 32-bit halves (it has no 128-bit
+/// type): unsigned and signed overflow, and the signed high half, on Metal.
+#[test]
+fn gpu_mul_overflow_64() {
+    let air = lower(
+        r#"
+export kernel fn @mul64(%a: ptr(device, i64, read), %b: ptr(device, i64, read), %out: ptr(device, i64)) {
+entry:
+    %tid = gpu.thread_id.x
+    %t64 = i64.ext.u %tid
+    %eight = i64.const 8
+    %off = i64.mul %t64, %eight
+    %pa = ptr.add %a, %off
+    %pb = ptr.add %b, %off
+    %x = i64.load %pa
+    %y = i64.load %pb
+    %lo, %ovu = i64.mul.ovf_u %x, %y
+    %lo2, %ovs = i64.mul.ovf_s %x, %y
+    %wl, %wh = i64.mul.wide_s %x, %y
+    %u = i64.ext.u %ovu
+    %s = i64.ext.u %ovs
+    %thirty_two = i64.const 32
+    %slot = i64.mul %t64, %thirty_two
+    %p0 = ptr.add %out, %slot
+    i64.store %p0, %lo
+    %p1 = ptr.add %p0, %eight
+    i64.store %p1, %u
+    %p2 = ptr.add %p1, %eight
+    i64.store %p2, %wh
+    %p3 = ptr.add %p2, %eight
+    i64.store %p3, %s
+    ret
+}
+"#,
+    );
+    let Some(out) = gpu_run(
+        &air,
+        "mul64",
+        6,
+        6,
+        &[
+            "buf:i64:3,4294967296,-1,-3,4611686018427387904,-1",
+            "buf:i64:5,4294967296,-1,4,2,2",
+            "zero:i64:24",
+        ],
+    ) else {
+        return;
+    };
+    // Per thread: the low half, unsigned overflow, the signed high half, signed overflow.
+    assert_eq!(
+        out[2],
+        "arg2: 15,0,0,0, 0,1,1,1, 1,1,0,0, -12,1,-1,0, -9223372036854775808,0,0,1, -2,1,-1,0".replace(", ", ",")
+    );
+}
