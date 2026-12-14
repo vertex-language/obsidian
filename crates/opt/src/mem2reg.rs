@@ -237,6 +237,11 @@ pub fn promote_stack_slots(func: &mut Function) -> usize {
             // Never loaded or stored -> DCE will remove it.
             continue;
         };
+        if ty == Type::Handle && (!def_blocks[idx].contains(&0) || use_before_def_blocks[idx].contains(&0)) {
+            // `Type::Handle` has no zero-constant materialization, so only promote
+            // handle slots whose definition in the entry block dominates all uses.
+            continue;
+        }
         if n_blocks == 1 || def_blocks[idx].is_empty() {
             promoted_slots.push((idx, ty, Vec::new()));
             continue;
@@ -607,6 +612,7 @@ const fn is_promotable_scalar_ty(ty: Type) -> bool {
             | Type::V64
             | Type::V128
             | Type::Ptr
+            | Type::Handle
     )
 }
 

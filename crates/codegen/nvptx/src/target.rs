@@ -43,6 +43,12 @@ pub enum Feature {
     Alloca,
     /// `nanosleep`, for `spin_hint`.
     NanoSleep,
+    /// `mma.sync.aligned.m16n8k8` and `ldmatrix.sync.aligned.m8n8` (`sm_75`+).
+    Mma,
+    /// `mma.sync.aligned.m16n8k16` (`sm_80`+).
+    MmaSm80,
+    /// `cp.async.ca/cg.shared.global`, `commit_group`, `wait_group` (`sm_80`+).
+    CpAsync,
 }
 
 impl Feature {
@@ -51,6 +57,8 @@ impl Feature {
             Self::ActiveMask => (6, 2),
             Self::Alloca => (7, 3),
             Self::NanoSleep => (6, 3),
+            Self::Mma => (6, 5),
+            Self::MmaSm80 | Self::CpAsync => (7, 0),
         }
     }
 
@@ -59,6 +67,9 @@ impl Feature {
             Self::ActiveMask => "warp operations (activemask)",
             Self::Alloca => "stack.alloc_dyn (alloca)",
             Self::NanoSleep => "spin_hint (nanosleep)",
+            Self::Mma => "Tensor Core mma.sync / ldmatrix (sm_75+, PTX 6.5)",
+            Self::MmaSm80 => "Tensor Core mma.sync.m16n8k16 (sm_80+, PTX 7.0)",
+            Self::CpAsync => "asynchronous copy cp.async (sm_80+, PTX 7.0)",
         }
     }
 }

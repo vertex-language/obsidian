@@ -44,6 +44,8 @@ pub enum AirIntrinsic {
     SimdgroupMatrix8x8ZeroF32 = 16,
     /// `air.simdgroup_matrix_8x8_zero.f16 -> handle` (zero-initialized `<64 x half>`).
     SimdgroupMatrix8x8ZeroF16 = 17,
+    /// `air.simdgroup_matrix_8x8_mma.f16_f32 %a_f16, %b_f16, %c_f32 -> handle` (`<64 x float>`).
+    SimdgroupMatrix8x8MmaF16F32 = 18,
 }
 
 impl AirIntrinsic {
@@ -67,6 +69,7 @@ impl AirIntrinsic {
             15 => Some(Self::SimdgroupMatrix8x8StoreF16),
             16 => Some(Self::SimdgroupMatrix8x8ZeroF32),
             17 => Some(Self::SimdgroupMatrix8x8ZeroF16),
+            18 => Some(Self::SimdgroupMatrix8x8MmaF16F32),
             _ => None,
         }
     }
@@ -204,6 +207,13 @@ pub const CATALOG: &[IntrinsicDesc] = &[
         id: AirIntrinsic::SimdgroupMatrix8x8ZeroF16 as u16,
         name: "air.simdgroup_matrix_8x8_zero.f16",
         params: &[],
+        ret: Type::Handle,
+        has_side_effects: false,
+    },
+    IntrinsicDesc {
+        id: AirIntrinsic::SimdgroupMatrix8x8MmaF16F32 as u16,
+        name: "air.simdgroup_matrix_8x8_mma.f16_f32",
+        params: &[Type::Handle, Type::Handle, Type::Handle],
         ret: Type::Handle,
         has_side_effects: false,
     },

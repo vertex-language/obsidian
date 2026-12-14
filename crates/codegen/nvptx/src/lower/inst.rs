@@ -433,6 +433,7 @@ impl Fx<'_, '_> {
                 self.op("exit");
             }
             O::Gpu => self.gpu(v, node)?,
+            O::TargetIntrinsic => self.target_intrinsic(v, node)?,
             O::InlineAsm => self.inline_asm(v, node)?,
             O::SpinHint => {
                 self.cx.need(Feature::NanoSleep);

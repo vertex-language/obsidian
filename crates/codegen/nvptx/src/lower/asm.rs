@@ -74,6 +74,11 @@ impl Fx<'_, '_> {
             text.push(s);
         }
         let body = substitute(&asm.template, &text).map_err(|e| self.err(format!("asm template: {e}")))?;
+        if body.contains("mma.sync.aligned.m16n8k16") || body.contains("cp.async") {
+            self.cx.need(crate::target::Feature::CpAsync);
+        } else if body.contains("mma.sync") || body.contains("ldmatrix") {
+            self.cx.need(crate::target::Feature::Mma);
+        }
         for line in body.lines() {
             let line = line.trim();
             if !line.is_empty() {

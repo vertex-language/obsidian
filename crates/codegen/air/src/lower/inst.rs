@@ -154,6 +154,17 @@ impl Fx<'_, '_> {
                 self.def(v, x);
             }
             O::StackSlot => {
+                if let Some(mat_ty) = self.handle_tys[v.index()] {
+                    // Handle-typed slot (e.g. `<64 x float>` simdgroup matrix): allocate
+                    // the vector type directly in thread address space.
+                    let pm = self.cx.m.ptr(mat_ty, THREAD);
+                    let mut a = Inst::new(Op::Alloca, pm, Vec::new());
+                    a.elem = Some(mat_ty);
+                    a.align = 4;
+                    let aid = self.entry_inst(a);
+                    self.def(v, Value::Inst(aid));
+                    return Ok(());
+                }
                 // `alloca [N x i8]` and its `i8*` view, both at the top of the entry block.
                 let i8t = self.int(8);
                 let i64t = self.int(64);

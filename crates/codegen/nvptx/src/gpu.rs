@@ -694,4 +694,122 @@ impl Fx<'_, '_> {
         self.def(ir::Value(v.0 + 1), ok);
         Ok(())
     }
+
+    // ---- NVPTX target intrinsics (mma.sync, ldmatrix, cp.async) -----------------------
+
+    pub(crate) fn target_intrinsic(&mut self, v: ir::Value, node: &ir::InstNode) -> Result<(), PtxError> {
+        use obsidian_ir::intrinsics::nvptx::NvptxIntrinsic as N;
+        let id = node.aux16 as u16;
+        let Some(intr) = N::from_id(id) else {
+            let name = obsidian_ir::intrinsics::lookup_by_id(id)
+                .map(|d| d.name)
+                .unwrap_or("unknown");
+            return Err(self.err(format!("target intrinsic `{name}` is not supported on nvptx64")));
+        };
+        let args = self.func.value_lists[node.args[0] as usize].clone();
+        match intr {
+            N::MmaM16n8k8F32F16 => {
+                if self.cx.sm < 75 {
+                    return Err(self.err("nvptx.mma_m16n8k8.f32.f16 requires sm_75 or newer"));
+                }
+                self.cx.need(Feature::Mma);
+                let a = self.val(args[0])?;
+                let b = self.val(args[1])?;
+                let c = self.val(args[2])?;
+                let d = self.defnew(v)?;
+                self.op(format!("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {d}, {a}, {{{b}}}, {c}"));
+            }
+            N::MmaM16n8k8F16F16 => {
+                if self.cx.sm < 75 {
+                    return Err(self.err("nvptx.mma_m16n8k8.f16.f16 requires sm_75 or newer"));
+                }
+                self.cx.need(Feature::Mma);
+                let a = self.val(args[0])?;
+                let b = self.val(args[1])?;
+                let c = self.val(args[2])?;
+                let d = self.defnew(v)?;
+                self.op(format!("mma.sync.aligned.m16n8k8.row.col.f16.f16.f16.f16 {d}, {a}, {{{b}}}, {c}"));
+            }
+            N::MmaM16n8k16F32F16 => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.mma_m16n8k16.f32.f16 requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::MmaSm80);
+                let a = self.val(args[0])?;
+                let b = self.val(args[1])?;
+                let c = self.val(args[2])?;
+                let d = self.defnew(v)?;
+                self.op(format!("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {d}, {a}, {b}, {c}"));
+            }
+            N::LdMatrixX1
+            | N::LdMatrixX1Trans
+            | N::LdMatrixX2
+            | N::LdMatrixX2Trans
+            | N::LdMatrixX4
+            | N::LdMatrixX4Trans => {
+                if self.cx.sm < 75 {
+                    return Err(self.err("nvptx.ldmatrix requires sm_75 or newer"));
+                }
+                self.cx.need(Feature::Mma);
+                let pv = args[0];
+                let raw = self.val(pv)?;
+                let space = self.space(pv);
+                let p = self.convert_ptr(raw, space, MemSpace::Group);
+                let d = self.defnew(v)?;
+                let (cnt, trans, dst) = match intr {
+                    N::LdMatrixX1 => ("x1", "", format!("{{{d}}}")),
+                    N::LdMatrixX1Trans => ("x1", ".trans", format!("{{{d}}}")),
+                    N::LdMatrixX2 => ("x2", "", format!("{d}")),
+                    N::LdMatrixX2Trans => ("x2", ".trans", format!("{d}")),
+                    N::LdMatrixX4 => ("x4", "", format!("{d}")),
+                    N::LdMatrixX4Trans => ("x4", ".trans", format!("{d}")),
+                    _ => unreachable!(),
+                };
+                self.op(format!("ldmatrix.sync.aligned.m8n8.{cnt}{trans}.shared.b16 {dst}, [{p}]"));
+            }
+            N::CpAsyncCa16 | N::CpAsyncCg16 => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.cp_async requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::CpAsync);
+                let s_raw = self.val(args[0])?;
+                let s_sp = self.space(args[0]);
+                let ps = self.convert_ptr(s_raw, s_sp, MemSpace::Group);
+                let g_raw = self.val(args[1])?;
+                let g_sp = self.space(args[1]);
+                let pg = self.convert_ptr(g_raw, g_sp, MemSpace::Device);
+                let cache = if intr == N::CpAsyncCg16 { "cg" } else { "ca" };
+                self.op(format!("cp.async.{cache}.shared.global [{ps}], [{pg}], 16"));
+            }
+            N::CpAsyncCommit => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.cp_async.commit requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::CpAsync);
+                self.op("cp.async.commit_group");
+            }
+            N::CpAsyncWaitAll => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.cp_async.wait_all requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::CpAsync);
+                self.op("cp.async.wait_all");
+            }
+            N::CpAsyncWait0 => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.cp_async.wait_0 requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::CpAsync);
+                self.op("cp.async.wait_group 0");
+            }
+            N::CpAsyncWait1 => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.cp_async.wait_1 requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::CpAsync);
+                self.op("cp.async.wait_group 1");
+            }
+        }
+        Ok(())
+    }
 }

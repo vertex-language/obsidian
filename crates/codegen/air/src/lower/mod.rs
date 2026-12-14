@@ -197,9 +197,12 @@ impl Fx<'_, '_> {
         for (i, node) in self.func.insts.iter().enumerate() {
             if node.op == Opcode::TargetIntrinsic && node.ty == ir::Type::Handle {
                 let ty = match A::from_id(node.aux16 as u16) {
-                    Some(A::SimdgroupMatrix8x8LoadF32 | A::SimdgroupMatrix8x8MmaF32 | A::SimdgroupMatrix8x8ZeroF32) => {
-                        Some(mat_f32)
-                    }
+                    Some(
+                        A::SimdgroupMatrix8x8LoadF32
+                        | A::SimdgroupMatrix8x8MmaF32
+                        | A::SimdgroupMatrix8x8ZeroF32
+                        | A::SimdgroupMatrix8x8MmaF16F32,
+                    ) => Some(mat_f32),
                     Some(A::SimdgroupMatrix8x8LoadF16 | A::SimdgroupMatrix8x8MmaF16 | A::SimdgroupMatrix8x8ZeroF16) => {
                         Some(mat_f16)
                     }
@@ -221,6 +224,48 @@ impl Fx<'_, '_> {
                                 if self.handle_tys[v.index()].is_none() {
                                     self.handle_tys[v.index()] = Some(t);
                                     changed = true;
+                                }
+                            }
+                        }
+                        Opcode::Store if !node.has_inline_imm1() => {
+                            let ptr_i = node.args[0] as usize;
+                            let val_i = node.args[1] as usize;
+                            if self.func.insts[val_i].ty == ir::Type::Handle
+                                && self.func.insts[ptr_i].op == Opcode::StackSlot
+                            {
+                                if let Some(t) = self.handle_tys[val_i] {
+                                    if self.handle_tys[ptr_i].is_none() {
+                                        self.handle_tys[ptr_i] = Some(t);
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        Opcode::Load if node.ty == ir::Type::Handle => {
+                            let ptr_i = node.args[0] as usize;
+                            if let Some(t) = self.handle_tys[ptr_i] {
+                                if self.handle_tys[v.index()].is_none() {
+                                    self.handle_tys[v.index()] = Some(t);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        Opcode::MemCopy => {
+                            let dst_i = node.args[0] as usize;
+                            let src_i = node.args[1] as usize;
+                            if self.func.insts[dst_i].op == Opcode::StackSlot
+                                && self.func.insts[src_i].op == Opcode::StackSlot
+                            {
+                                let t = self.handle_tys[dst_i].or(self.handle_tys[src_i]);
+                                if let Some(t) = t {
+                                    if self.handle_tys[dst_i].is_none() {
+                                        self.handle_tys[dst_i] = Some(t);
+                                        changed = true;
+                                    }
+                                    if self.handle_tys[src_i].is_none() {
+                                        self.handle_tys[src_i] = Some(t);
+                                        changed = true;
+                                    }
                                 }
                             }
                         }

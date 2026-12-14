@@ -360,6 +360,82 @@ entry:
 }
 
 #[test]
+fn gpu_simdgroup_matrix_8x8_stack_slot_and_f16_f32() {
+    // Accumulate 8x8 f16 * f16 -> f32 with the handle stored in a StackSlot across a loop,
+    // verifying both unoptimized (alloca <64 x float>) and mem2reg-promoted AIR on Metal.
+    let body = r#"
+export kernel fn @mma_f16_f32(%a: ptr(device, f16, read), %b: ptr(device, f16, read), %c: ptr(device, f32)) {
+entry:
+    %stride = i64.const 8
+    %slot = stack.slot 8, 8
+    %z = air.simdgroup_matrix_8x8_zero.f32
+    handle.store %slot, %z
+    %k0 = i32.const 0
+    br bb_loop(%k0)
+
+bb_loop(%k: i32):
+    %acc = handle.load %slot
+    %ma = air.simdgroup_matrix_8x8_load.f16 %a, %stride
+    %mb = air.simdgroup_matrix_8x8_load.f16 %b, %stride
+    %acc1 = air.simdgroup_matrix_8x8_mma.f16_f32 %ma, %mb, %acc
+    handle.store %slot, %acc1
+    %one = i32.const 1
+    %kn = i32.add %k, %one
+    %two = i32.const 2
+    %more = i32.cmp.ult %kn, %two
+    br_if %more, bb_loop(%kn), bb_done
+
+bb_done:
+    %final = handle.load %slot
+    air.simdgroup_matrix_8x8_store.f32 %final, %c, %stride
+    ret
+}
+"#;
+    let m = module_for("target arch=air64, os=macos, abi=none, os_version=14.0\n", body);
+    let air_unopt = lower_module(&m, &AirOptions::default()).unwrap();
+    assert_has(
+        &air_unopt.text(),
+        &[
+            "alloca <64 x float>",
+            "@air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f16.v64f32",
+        ],
+    );
+    llvm_check("mma_f16_f32_unopt", &air_unopt);
+
+    let mut m_opt = m.clone();
+    obsidian_opt::mem2reg::promote_stack_slots(&mut m_opt.functions[0]);
+    let air_opt = lower_module(&m_opt, &AirOptions::default()).unwrap();
+    assert!(!air_opt.text().contains("alloca <64 x float>"), "{}", air_opt.text());
+    llvm_check("mma_f16_f32_opt", &air_opt);
+
+    let mut a_vals = Vec::with_capacity(64);
+    let mut b_vals = Vec::with_capacity(64);
+    for r in 0..8 {
+        for c in 0..8 {
+            a_vals.push((r + 1) as f32);
+            b_vals.push(if r == c { 1.0f32 } else { 0.0f32 });
+        }
+    }
+    let a_str: Vec<String> = a_vals.iter().map(|v| format!("{v}")).collect();
+    let b_str: Vec<String> = b_vals.iter().map(|v| format!("{v}")).collect();
+    let a_arg = format!("buf:f16:{}", a_str.join(","));
+    let b_arg = format!("buf:f16:{}", b_str.join(","));
+    let want: Vec<f32> = a_vals.iter().map(|v| v * 2.0).collect();
+    for (label, air) in [("unopt", &air_unopt), ("opt", &air_opt)] {
+        let Some(lines) = gpu_run(air, "mma_f16_f32", 32, 32, &[&a_arg, &b_arg, "zero:f32:64"]) else {
+            return;
+        };
+        let got: Vec<f32> = lines[2]
+            .strip_prefix("arg2: ")
+            .unwrap()
+            .split(',')
+            .map(|s| s.parse::<f32>().unwrap())
+            .collect();
+        assert_eq!(got, want, "8x8 f16->f32 MMA mismatch ({label})");
+    }
+}
+
+#[test]
 fn ios_and_visionos_targets() {
     let cases = [
         ("air64-ios16", "air64_v25-apple-ios16.0.0", (2, 5), (3, 0), (2, 7), 0x0001u16, 0x82u8),

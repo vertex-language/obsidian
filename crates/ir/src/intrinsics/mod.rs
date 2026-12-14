@@ -5,6 +5,7 @@
 //! are target-aware without adding one-off core opcodes.
 
 pub mod air;
+pub mod nvptx;
 
 use crate::types::Type;
 
@@ -25,10 +26,16 @@ pub struct IntrinsicDesc {
 
 /// Looks up a target intrinsic by its stable `u16` ID.
 pub fn lookup_by_id(id: u16) -> Option<&'static IntrinsicDesc> {
-    air::CATALOG.iter().find(|d| d.id == id)
+    air::CATALOG
+        .iter()
+        .chain(nvptx::CATALOG.iter())
+        .find(|d| d.id == id)
 }
 
 /// Looks up a target intrinsic by its `.obs` name (e.g. `"air.read_texture_2d.f32"`).
 pub fn lookup_by_name(name: &str) -> Option<&'static IntrinsicDesc> {
-    air::CATALOG.iter().find(|d| d.name == name)
+    air::CATALOG
+        .iter()
+        .chain(nvptx::CATALOG.iter())
+        .find(|d| d.name == name)
 }

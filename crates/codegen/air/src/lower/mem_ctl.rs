@@ -52,6 +52,9 @@ impl Fx<'_, '_> {
                     let s = self.space(v);
                     let ty = self.ty(ir::Type::Ptr, s)?;
                     self.load_aligned(p, ty, align)
+                } else if node.ty == ir::Type::Handle {
+                    let ty = self.node_ty(v)?;
+                    self.load_aligned(p, ty, align)
                 } else {
                     let ty = self.ty(node.ty, DEVICE)?;
                     self.load_aligned(p, ty, align)
@@ -84,6 +87,12 @@ impl Fx<'_, '_> {
                 let void = self.void();
                 let ds = self.space(a0);
                 if node.op == O::MemCopy {
+                    if let Some(mat_ty) = self.handle_tys[a0.index()].or(self.handle_tys[node.args[1] as usize]) {
+                        let src = self.val(ir::Value(node.args[1]))?;
+                        let loaded = self.load_aligned(src, mat_ty, Some(4));
+                        self.store_aligned(dst, loaded, Some(4));
+                        return Ok(());
+                    }
                     let src = self.val(ir::Value(node.args[1]))?;
                     let ss = self.space(ir::Value(node.args[1]));
                     let kind = if node.subop == 1 { "memmove" } else { "memcpy" };

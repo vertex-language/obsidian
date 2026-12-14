@@ -321,6 +321,16 @@ impl Fx<'_, '_> {
                 let res = self.call(&name, mat_ty, vec![a, b, c], &[Attr::NoUnwind, Attr::ReadNone, Attr::Convergent]);
                 self.def(v, res);
             }
+            A::SimdgroupMatrix8x8MmaF16F32 => {
+                let f32t = self.cx.m.float();
+                let mat_f32 = self.cx.m.vector(f32t, 64);
+                let a = self.val(ir_args[0])?;
+                let b = self.val(ir_args[1])?;
+                let c = self.val(ir_args[2])?;
+                let name = "air.simdgroup_matrix_8x8_multiply_accumulate.v64f32.v64f16.v64f16.v64f32";
+                let res = self.call(name, mat_f32, vec![a, b, c], &[Attr::NoUnwind, Attr::ReadNone, Attr::Convergent]);
+                self.def(v, res);
+            }
             A::SimdgroupMatrix8x8StoreF32 | A::SimdgroupMatrix8x8StoreF16 => {
                 let ptr_v = ir_args[1];
                 let sp = self.space(ptr_v);

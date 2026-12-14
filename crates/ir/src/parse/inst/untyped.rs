@@ -313,7 +313,7 @@ pub(super) fn parse_untyped_inst(
                 None => return Err(ParseError::new(ln, format!("unknown GPU operation `{s}`"))),
             }
         }
-        s if s.starts_with("air.") => {
+        s if s.starts_with("air.") || s.starts_with("nvptx.") => {
             let desc = crate::intrinsics::lookup_by_name(s)
                 .ok_or_else(|| ParseError::new(ln, format!("unknown target intrinsic `{s}`")))?;
             let mut args = Vec::new();

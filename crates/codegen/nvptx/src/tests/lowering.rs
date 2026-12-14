@@ -402,3 +402,72 @@ fn two_results_return_in_one_byte_array() {
         ],
     );
 }
+
+#[test]
+fn nvptx_mma_ldmatrix_and_cp_async() {
+    let sm75_body = r#"
+global @smem: [512 x i8], align=16, space(group)
+
+export kernel fn @mma_turing(%out: ptr(device, f32)) {
+entry:
+    %s = ptr.sym @smem
+    %a = nvptx.ldmatrix.x2 %s
+    %b = nvptx.ldmatrix.x1.trans %s
+    %z = f32.const 0.0
+    %c0 = v128.splat.f32x4 %z
+    %d = nvptx.mma_m16n8k8.f32.f16 %a, %b, %c0
+    v128.store %out, %d
+    ret
+}
+"#;
+    let p75 = lower_sm(sm75_body, 75);
+    assert_eq!(p75.ptx, (6, 5));
+    assert_has(
+        &p75.text,
+        &[
+            ".version 6.5",
+            ".target sm_75",
+            "ldmatrix.sync.aligned.m8n8.x2.shared.b16 {",
+            "ldmatrix.sync.aligned.m8n8.x1.trans.shared.b16 {",
+            "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {",
+        ],
+    );
+
+    let sm80_body = r#"
+global @smem: [512 x i8], align=16, space(group)
+
+export kernel fn @mma_ampere(%src: ptr(device, f16, read), %out: ptr(device, f32)) {
+entry:
+    %s = ptr.sym @smem
+    nvptx.cp_async.ca.16 %s, %src
+    nvptx.cp_async.commit
+    nvptx.cp_async.wait_0
+    %a = nvptx.ldmatrix.x4 %s
+    %b = nvptx.ldmatrix.x2.trans %s
+    %z = f32.const 0.0
+    %c0 = v128.splat.f32x4 %z
+    %d = nvptx.mma_m16n8k16.f32.f16 %a, %b, %c0
+    v128.store %out, %d
+    ret
+}
+"#;
+    let p80 = lower_sm(sm80_body, 80);
+    assert_eq!(p80.ptx, (7, 0));
+    assert_has(
+        &p80.text,
+        &[
+            ".version 7.0",
+            ".target sm_80",
+            "cp.async.ca.shared.global [",
+            "cp.async.commit_group;",
+            "cp.async.wait_group 0;",
+            "ldmatrix.sync.aligned.m8n8.x4.shared.b16 {",
+            "ldmatrix.sync.aligned.m8n8.x2.trans.shared.b16 {",
+            "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {",
+        ],
+    );
+
+    // sm_75 rejects sm_80-only cp.async / m16n8k16 cleanly.
+    let m_bad = module_sm(sm80_body, 75);
+    assert!(lower_module(&m_bad, &PtxOptions::default()).is_err());
+}
