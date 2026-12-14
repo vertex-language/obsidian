@@ -5,7 +5,7 @@
 // ARG is one of:
 //   buf:f32:1,2,3   a device buffer holding these values (also buf:i32)
 //   zero:f32:N      a device buffer of N zeros (also zero:i32)
-//   val:i32:5       a scalar, passed with setBytes (also val:f32)
+//   val:i32:5       a scalar, passed with setBytes (also val:f32, val:f16, val:i64)
 //   group:N         N bytes of threadgroup memory (setThreadgroupMemoryLength)
 //
 // Prints `argI: v,v,...` for each buffer after the dispatch. Exits non-zero with a message
@@ -129,6 +129,9 @@ for spec in args[5...] {
         } else if parts[1] == "f16" {
             var v = Float16(parts[2])!
             enc.setBytes(&v, length: 2, index: index)
+        } else if parts[1] == "i64" {
+            var v = Int64(parts[2])!
+            enc.setBytes(&v, length: 8, index: index)
         } else {
             var v = Int32(parts[2])!
             enc.setBytes(&v, length: 4, index: index)
