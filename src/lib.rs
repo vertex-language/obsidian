@@ -56,6 +56,16 @@ pub mod isa {
 /// On GPU targets, which produce no object files: use [`compile_module_to_metallib`] or
 /// [`compile_module_to_ptx`].
 pub fn compile_module_to_artifact(module: &ir::Module) -> obj::Artifact {
+    // The CPU backends have no half floats: do them in software.
+    let softened;
+    let module = if !module.target.arch.is_gpu() && opt::soft_half::module_has_half(module) {
+        let mut m = module.clone();
+        opt::soft_half::soften_module(&mut m);
+        softened = m;
+        &softened
+    } else {
+        module
+    };
     let mut art = match module.target.arch {
         a if a.is_gpu() => panic!(
             "{} is a GPU target: compile it with compile_module_to_metallib (air64) or compile_module_to_ptx (nvptx64)",

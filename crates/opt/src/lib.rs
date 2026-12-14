@@ -30,6 +30,7 @@ pub mod mem2reg;
 pub mod memopt;
 pub mod sccp;
 pub mod simplify;
+pub mod soft_half;
 pub mod sroa;
 pub mod tco;
 

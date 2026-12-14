@@ -94,12 +94,16 @@ fn half_round_trips_through_text_and_bitcode() {
     assert_eq!(std::format!("{back}"), text);
 }
 
+/// CPU targets take `f16` (in software, `opt::soft_half`) but not `v64`.
 #[test]
-fn half_is_rejected_on_cpu_targets() {
+fn half_is_accepted_on_cpu_targets_but_v64_is_not() {
     let src = "module @t\ntarget arch=aarch64, os=macos, abi=none\n\nexport fn @f() -> f16 {\nentry:\n    %a = f16.const 1.0\n    ret %a\n}\n";
     let m = obsidian_ir::parse_module(src).unwrap();
+    obsidian_ir::verify_module(&m).unwrap_or_else(|e| panic!("{e:?}"));
+    let src = "module @t\ntarget arch=aarch64, os=macos, abi=none\n\nexport fn @f(%a: v64) -> v64 {\nentry:\n    ret %a\n}\n";
+    let m = obsidian_ir::parse_module(src).unwrap();
     let errs = obsidian_ir::verify_module(&m).unwrap_err();
-    assert!(errs.iter().any(|e| e.message.contains("uses f16")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.message.contains("uses v64")), "{errs:?}");
 }
 
 #[test]

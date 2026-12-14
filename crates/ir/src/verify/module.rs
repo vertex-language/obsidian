@@ -142,10 +142,11 @@ pub fn verify_module_with_options(
         }
     }
 
-    // `f16`, `bf16`, `v32`, `v64`, and `handle` values exist only on GPU targets.
+    // `v32`, `v64`, and `handle` values exist only on GPU targets. (`f16` and
+    // `bf16` exist everywhere: CPU targets do them in software, `opt::soft_half`.)
     if !module.target.arch.is_gpu() {
         for func in &module.functions {
-            for gpu_only in [Type::F16, Type::Bf16, Type::V32, Type::V64, Type::Handle] {
+            for gpu_only in [Type::V32, Type::V64, Type::Handle] {
                 let uses_ty = func.param_types.iter().chain(&func.return_types).any(|&t| t == gpu_only)
                     || func.insts.iter().any(|n| n.op != Opcode::Tombstone && n.ty == gpu_only);
                 if uses_ty {

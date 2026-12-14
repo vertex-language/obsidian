@@ -460,3 +460,94 @@ fn native_tls_is_refused() {
         Ok(_) => panic!("native TLS loaded into the JIT"),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Half floats in software
+// ---------------------------------------------------------------------------
+
+/// The CPU backends have no `f16`/`bf16`: `opt::soft_half` does them as
+/// integer code. Every bit pattern widens exactly; narrowing rounds to
+/// nearest even; arithmetic is correctly rounded. Half floats cross the C
+/// ABI as their bits (`u16`).
+#[test]
+fn half_floats_in_software() {
+    use ir::{FloatCC, bf16_bits_to_f32, f16_bits_to_f32, f32_to_bf16_bits, f32_to_f16_bits};
+    let Some(target) = host() else { return };
+    let mut m = Module::new("soft_half", target);
+    for (h, name) in [(Type::F16, "f16"), (Type::Bf16, "bf16")] {
+        let mut f = Function::export(&format!("{name}_widen"), &[h], &[Type::F32]);
+        let [x] = f.params();
+        let r = f.float_promote_to(Type::F32, x);
+        f.ret(&[r]);
+        m.add_function(f);
+        let mut f = Function::export(&format!("{name}_narrow"), &[Type::F32], &[h]);
+        let [x] = f.params();
+        let r = f.float_demote_to(h, x);
+        f.ret(&[r]);
+        m.add_function(f);
+        // (a + b) * a / b + 0.5, sqrt(a) and a < b, stored to `out`.
+        let mut f = Function::export(&format!("{name}_math"), &[h, h, Type::Ptr], &[]);
+        let [a, b, out] = f.params();
+        let s = f.fadd(h, a, b);
+        let p = f.fmul(h, s, a);
+        let q = f.fdiv(h, p, b);
+        let half = if h == Type::F16 { f.f16_const(0.5) } else { f.bf16_const(0.5) };
+        let q = f.fadd(h, q, half);
+        let r = f.fsqrt(h, a);
+        let lt = f.fcmp(FloatCC::Lt, a, b);
+        let lt = f.ext_u(Type::I16, lt);
+        f.store(h, out, q, 0);
+        f.store(h, out, r, 2);
+        f.store(Type::I16, out, lt, 4);
+        f.ret(&[]);
+        m.add_function(f);
+    }
+    // Every CPU backend takes the softened code.
+    for t in common::cpu_targets() {
+        let art = common::compile(&common::retarget(&m, t.target)).unwrap_or_else(|e| panic!("{}: {e}", t.name));
+        common::emit(&art).unwrap_or_else(|e| panic!("{}: {e}", t.name));
+    }
+    // The optimizer runs on half-float IR first, as in a real build.
+    obsidian::opt::optimize_module(&mut m, obsidian::opt::OptLevel::Default);
+    let jit = load(&m, &[]);
+
+    let same = |a: f32, b: f32| (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits();
+    let samples: Vec<f32> = {
+        let mut v = vec![0.0, -0.0, 1.0, -1.0, 65504.0, 65519.99, 65520.0, 1e-8, 5.96e-8, 6.1e-5, 3.0e38, f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        let mut s = 0x1234_5678u32;
+        for _ in 0..200_000 {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            v.push(f32::from_bits(s));
+        }
+        v
+    };
+    type Ref = (fn(u16) -> f32, fn(f32) -> u16);
+    let refs: [(&str, Ref); 2] = [("f16", (f16_bits_to_f32, f32_to_f16_bits)), ("bf16", (bf16_bits_to_f32, f32_to_bf16_bits))];
+    unsafe {
+        for (name, (to_f32, from_f32)) in refs {
+            let widen: extern "C" fn(u16) -> f32 = jit.get_fn(&format!("{name}_widen")).unwrap();
+            let narrow: extern "C" fn(f32) -> u16 = jit.get_fn(&format!("{name}_narrow")).unwrap();
+            for h in 0..=u16::MAX {
+                assert!(same(widen(h), to_f32(h)), "{name} widen {h:#06x}: {} vs {}", widen(h), to_f32(h));
+            }
+            for &x in &samples {
+                let (got, want) = (narrow(x), from_f32(x));
+                assert!(got == want || (x.is_nan() && to_f32(got).is_nan()), "{name} narrow {x:e} ({:#x}): {got:#06x} vs {want:#06x}", x.to_bits());
+            }
+            let math: extern "C" fn(u16, u16, *mut [u16; 3]) = jit.get_fn(&format!("{name}_math")).unwrap();
+            for (a, b) in [(1.5f32, 2.25f32), (3.0, -0.1), (100.0, 7.0), (0.001, 0.003), (2.0, 2.0)] {
+                let (ha, hb) = (from_f32(a), from_f32(b));
+                let (fa, fb) = (to_f32(ha), to_f32(hb));
+                let r = |x: f32| to_f32(from_f32(x));
+                let q = r(r(r(r(fa + fb) * fa) / fb) + 0.5);
+                let mut got = [0u16; 3];
+                math(ha, hb, &mut got);
+                assert!(same(to_f32(got[0]), q), "{name} ({a} + {b}) * a / b + 0.5: {} vs {q}", to_f32(got[0]));
+                assert!(same(to_f32(got[1]), r(fa.sqrt())), "{name} sqrt {a}: {}", to_f32(got[1]));
+                assert_eq!(got[2] == 1, fa < fb, "{name} {a} < {b}");
+            }
+        }
+    }
+}
