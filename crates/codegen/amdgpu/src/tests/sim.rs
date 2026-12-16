@@ -1543,6 +1543,15 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
             let l = w.sread(i, &o[2], Ty::B32)? as usize % w.lanes;
             return w.swrite(i, &o[0].clone(), u64::from(w.v[r][l]));
         }
+        // One lane, whatever EXEC is.
+        "v_writelane_b32" => {
+            let Tok::V(r, 1) = o[0] else { return Err(w.err(i, "bad destination")) };
+            w.check_v(i, r, 1)?;
+            let x = w.sread(i, &o[1], Ty::B32)?;
+            let l = w.sread(i, &o[2], Ty::B32)? as usize % w.lanes;
+            w.v[r][l] = x as u32;
+            return Ok(());
+        }
         "v_add_co_u32" | "v_sub_co_u32" | "v_add_co_ci_u32" | "v_sub_co_ci_u32" => {
             // d, carry-out (or vcc in the 32-bit form), a, b[, carry-in]
             let ci = op.contains("_ci_");

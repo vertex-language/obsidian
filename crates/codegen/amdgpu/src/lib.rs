@@ -139,7 +139,7 @@ pub fn lower_module(m: &ir::Module, opts: &AmdgpuOptions) -> Result<Lowered, Amd
             gfx9::translate(&mut mf).map_err(|e| AmdgpuError::in_func(&func.name, e))?;
         }
         mir::legalize(&mut mf, lay.arch);
-        let assign = regalloc::allocate(&mf, 128, lay.arch, &func.name)?;
+        let assign = regalloc::allocate(&mut mf, 128, lay.arch, &func.name)?;
         let items = emit::lower(&mf, &assign, lay.arch);
         let items = emit::insert_waits(items, mf.labels, lay.arch);
         let items = match lay.arch {

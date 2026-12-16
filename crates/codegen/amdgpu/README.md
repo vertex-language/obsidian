@@ -44,7 +44,9 @@ From Rust: `obsidian::compile_module_to_hsaco` (`_opt` to optimize first).
   data of wide stores, M0 before `s_sendmsg`, and the soft clauses of memory instructions.
 - `regalloc`: linear scan over the laid-out code. What lanes that left a loop still need is
   kept for as long as others go around. SGPR tuples are aligned (and GFX942's VGPR tuples), and
-  GFX11's `v_mad_u64_u32` gets a destination apart from its sources.
+  GFX11's `v_mad_u64_u32` gets a destination apart from its sources. Out of SGPRs, the value
+  needed furthest ahead moves to lanes of a VGPR kept for that, and allocation starts again: the
+  entry masks of masked control flow can fill GFX942's 102.
 - `emit`: VALU encoding choice, the waits for memory and for hazards, branch offsets, bytes
   and assembly text. Until here an instruction that GFX12 only renamed goes by its GFX11 name;
   what works differently there (waits, cache invalidates, barriers, work-group IDs) `isel` and
@@ -66,7 +68,7 @@ What is not supported yet fails with an error that names it:
 - more than one `ptr(group)` parameter (HIP gives a launch one dynamic size);
 - wave64 on GFX11 and GFX12, and families other than GFX11, GFX12 and GFX942 (GFX90A,
   GFX950, and GFX9 before it); GFX942's matrix instructions and AGPRs;
-- spilling: a kernel that needs more registers than there are.
+- spilling VGPRs: a kernel that needs more VGPRs than there are. (SGPRs spill to lanes of a VGPR.)
 
 ## On hardware
 

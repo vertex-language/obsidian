@@ -231,6 +231,8 @@ pub struct Usage {
     /// SGPRs in `s0`.. used, plus 2 when VCC is.
     pub sgprs: u32,
     pub vgprs: u32,
+    /// SGPR dwords spilled to VGPR lanes.
+    pub sgpr_spills: u32,
 }
 
 /// The descriptor settings and metadata for one kernel.
@@ -274,7 +276,7 @@ pub fn finish(
         sgpr_count: usage.sgprs,
         vgpr_count: usage.vgprs,
         agpr_count: matches!(proc.family, ir::AmdGpuFamily::Gfx90a | ir::AmdGpuFamily::Gfx94).then_some(0),
-        sgpr_spill_count: 0,
+        sgpr_spill_count: usage.sgpr_spills,
         vgpr_spill_count: 0,
         max_flat_workgroup_size: max_threads,
         wavefront_size: if wave64 { 64 } else { 32 },

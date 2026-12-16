@@ -12,17 +12,22 @@
 //! SGPR tuples are aligned (a pair to an even register, four or more to a multiple of four);
 //! VGPR tuples need no alignment on GFX10 and later, and start at an even register on GFX942
 //! (a register read as the low half of a 64-bit operand too). A register whose last read is in an
-//! instruction may be reused for that instruction's result. There is no spilling yet: running
-//! out of registers is an error.
+//! instruction may be reused for that instruction's result.
+//!
+//! Out of SGPRs, the value live there that is needed furthest ahead is *spilled* to lanes of a
+//! VGPR kept for that through the whole function: `v_writelane_b32` after each instruction
+//! that writes it, `v_readlane_b32` into a register of its own before each that reads it, both
+//! regardless of EXEC. Then allocation starts again. The values worth it are long-lived and
+//! seldom read, as the entry masks of masked control flow are (which can fill GFX942's SGPRs,
+//! each mask two of them). Running out of VGPRs is an error: VGPRs are not spilled yet.
 
-use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use obsidian_isa_amdgpu::{code, Arch, Operand};
+use obsidian_isa_amdgpu::{code, Arch, Mods, Op, Operand, MAX_OPS};
 
 use crate::kernel::Usage;
-use crate::mir::{Class, Item, MFunc, Opnd};
+use crate::mir::{Class, Item, MFunc, MInst, Opnd};
 use crate::AmdgpuError;
 
 /// SGPRs `s0`..`s105` (GFX10 and later; GFX9 has `s0`..`s101`, then `flat_scratch` and the
@@ -36,9 +41,121 @@ pub struct Assignment {
     pub usage: Usage,
 }
 
-pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Result<Assignment, AmdgpuError> {
+/// Why an allocation failed.
+enum Fail {
+    /// Out of SGPRs, with the SGPR values live there: `(vreg, end of its interval)`.
+    Sgprs(Vec<(usize, usize)>),
+    Other(AmdgpuError),
+}
+
+/// Allocates `f`'s registers, spilling SGPRs into VGPR lanes as needed (which changes `f`).
+pub fn allocate(f: &mut MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Result<Assignment, AmdgpuError> {
+    let num_sgprs = sgpr_limit(arch);
+    let lanes: u8 = if arch.is_gfx9() { 64 } else { 32 };
+    // The spill VGPRs, with the lanes used in the last one.
+    let mut slot: Option<(u32, u8)> = None;
+    let mut unspillable = vec![false; f.vregs.len()];
+    let mut spilled = 0u32;
+    loop {
+        match try_allocate(f, max_vgprs, num_sgprs, arch, func_name) {
+            Ok(mut a) => {
+                a.usage.sgpr_spills = spilled;
+                return Ok(a);
+            }
+            Err(Fail::Other(e)) => return Err(e),
+            Err(Fail::Sgprs(live)) => {
+                unspillable.resize(f.vregs.len(), false);
+                let victim = live
+                    .iter()
+                    .filter(|&&(r, _)| f.vregs[r].fixed.is_none() && !unspillable[r])
+                    .max_by_key(|&&(r, end)| (end, f.vregs[r].width))
+                    .map(|&(r, _)| r);
+                let Some(r) = victim else {
+                    return Err(AmdgpuError::in_func(func_name, "out of scalar registers"));
+                };
+                let w = f.vregs[r].width;
+                let (v, at) = match slot {
+                    Some((v, used)) if used + w <= lanes => (v, used),
+                    _ => {
+                        let v = f.vreg(Class::V, 1);
+                        f.vregs[v as usize].pinned = true;
+                        (v, 0)
+                    }
+                };
+                slot = Some((v, at + w));
+                spilled += u32::from(w);
+                spill(f, r as u32, v, at, arch);
+                unspillable.resize(f.vregs.len(), true);
+                unspillable[r] = true;
+            }
+        }
+    }
+}
+
+/// SGPRs to allocate from. (Tests may lower it, to spill on every kernel of the suite.)
+fn sgpr_limit(arch: Arch) -> u16 {
+    let all = if arch.is_gfx9() { NUM_SGPRS_GFX9 } else { NUM_SGPRS };
+    #[cfg(test)]
+    if let Some(n) = std::env::var("OBSIDIAN_AMDGPU_SGPR_LIMIT").ok().and_then(|n| n.parse::<u16>().ok()) {
+        return n.min(all);
+    }
+    all
+}
+
+/// Moves vreg `r` to lanes `at..` of VGPR vreg `v`: each instruction reading it reads a new
+/// vreg loaded just before, and each writing it writes a new vreg stored just after.
+fn spill(f: &mut MFunc, r: u32, v: u32, at: u8, arch: Arch) {
+    let w = f.vregs[r as usize].width;
+    let op = |name: &str| if arch == Arch::Gfx942 { Op::on(Arch::Gfx942, name).expect("a GFX942 instruction") } else { Op::named(name) };
+    let (read, write) = (op("v_readlane_b32"), op("v_writelane_b32"));
+    let lane = |d: u8| Opnd::Phys(Operand::int(i64::from(at + d)));
+    let inst = |op: Op, ops: &[Opnd]| {
+        let mut all = [Opnd::None; MAX_OPS];
+        all[..ops.len()].copy_from_slice(ops);
+        Item::Inst(MInst { op, ops: all, m: Mods::default(), ndefs: 1, target: None, reloc: None })
+    };
+    let items = core::mem::take(&mut f.items);
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Item::Inst(mut i) = item else {
+            out.push(item);
+            continue;
+        };
+        let nd = i.ndefs as usize;
+        let is_r = |o: &Opnd| matches!(o, Opnd::Virt { r: x, .. } if *x == r);
+        let reads = i.ops[nd..].iter().any(is_r);
+        let writes = i.ops[..nd].iter().any(is_r);
+        if !reads && !writes {
+            out.push(Item::Inst(i));
+            continue;
+        }
+        let t = f.vreg(Class::S, w);
+        if reads {
+            for d in 0..w {
+                out.push(inst(read, &[Opnd::Virt { r: t, lo: d, n: 1 }, Opnd::Virt { r: v, lo: 0, n: 1 }, lane(d)]));
+            }
+        }
+        let mut written = 0u8; // dwords, as bits
+        for (k, o) in i.ops.iter_mut().enumerate() {
+            if let Opnd::Virt { r: x, lo, n } = *o
+                && x == r
+            {
+                *o = Opnd::Virt { r: t, lo, n };
+                if k < nd {
+                    written |= (((1u16 << n) - 1) << lo) as u8;
+                }
+            }
+        }
+        out.push(Item::Inst(i));
+        for d in (0..w).filter(|d| written >> d & 1 != 0) {
+            out.push(inst(write, &[Opnd::Virt { r: v, lo: 0, n: 1 }, Opnd::Virt { r: t, lo: d, n: 1 }, lane(d)]));
+        }
+    }
+    f.items = out;
+}
+
+fn try_allocate(f: &MFunc, max_vgprs: u16, num_sgprs: u16, arch: Arch, func_name: &str) -> Result<Assignment, Fail> {
     let gfx9 = arch.is_gfx9();
-    let num_sgprs = if gfx9 { NUM_SGPRS_GFX9 } else { NUM_SGPRS };
     let n = f.vregs.len();
     let mut start = vec![usize::MAX; n];
     let mut end = vec![0usize; n];
@@ -82,6 +199,10 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Resul
     for (r, v) in f.vregs.iter().enumerate() {
         if v.fixed.is_some() {
             start[r] = 0;
+        }
+        if v.pinned && start[r] != usize::MAX {
+            start[r] = 0;
+            end[r] = idx;
         }
     }
     // Live into a loop header: live to the latch. Live out of a loop: live from its header.
@@ -131,7 +252,7 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Resul
             Some(c) => {
                 let b = if v.class == Class::V { (c - code::VGPR0) as usize } else { c as usize };
                 if !(b..b + w).all(|i| i < busy.len() && free(&busy[i])) {
-                    return Err(AmdgpuError::in_func(func_name, "an input register is taken (internal error)"));
+                    return Err(Fail::Other(AmdgpuError::in_func(func_name, "an input register is taken (internal error)")));
                 }
                 b
             }
@@ -145,12 +266,22 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Resul
                     }
                     b += align;
                 }
-                found.ok_or_else(|| {
-                    AmdgpuError::in_func(
-                        func_name,
-                        format!("out of {} registers (spilling is not supported yet)", if v.class == Class::S { "scalar" } else { "vector" }),
-                    )
-                })?
+                match found {
+                    Some(b) => b,
+                    None if v.class == Class::S => {
+                        let live = (0..n)
+                            .filter(|&q| f.vregs[q].class == Class::S && start[q] != usize::MAX && start[q] <= st && end[q] >= st)
+                            .map(|q| (q, end[q]))
+                            .collect();
+                        return Err(Fail::Sgprs(live));
+                    }
+                    None => {
+                        return Err(Fail::Other(AmdgpuError::in_func(
+                            func_name,
+                            "out of vector registers (VGPRs are not spilled yet)",
+                        )))
+                    }
+                }
             }
         };
         for slot in busy.iter_mut().skip(base).take(w) {
@@ -170,7 +301,7 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Resul
     }
     // GFX9 counts VCC, `flat_scratch` and the XNACK mask too, as LLVM always does on GFX942.
     let sgprs = max_s as u32 + if gfx9 { 6 } else if uses_vcc { 2 } else { 0 };
-    Ok(Assignment { phys, usage: Usage { sgprs, vgprs: max_v as u32 } })
+    Ok(Assignment { phys, usage: Usage { sgprs, vgprs: max_v as u32, sgpr_spills: 0 } })
 }
 
 /// The physical operand for `o`.

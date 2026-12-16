@@ -26,6 +26,8 @@ pub struct VReg {
     /// A 2-dword register whose high dword is never read through the value it holds (the
     /// unused half of a `v_mad_u64_u32`): a zero extension may write 0 there in place.
     pub hi_free: bool,
+    /// Live through the whole function: a VGPR holding spilled SGPRs in its lanes.
+    pub pinned: bool,
 }
 
 /// An operand.
@@ -93,12 +95,12 @@ pub struct MFunc {
 
 impl MFunc {
     pub fn vreg(&mut self, class: Class, width: u8) -> u32 {
-        self.vregs.push(VReg { class, width, fixed: None, early_clobber: false, hi_free: false });
+        self.vregs.push(VReg { class, width, fixed: None, early_clobber: false, hi_free: false, pinned: false });
         self.vregs.len() as u32 - 1
     }
 
     pub fn fixed(&mut self, class: Class, width: u8, code: u16) -> u32 {
-        self.vregs.push(VReg { class, width, fixed: Some(code), early_clobber: false, hi_free: false });
+        self.vregs.push(VReg { class, width, fixed: Some(code), early_clobber: false, hi_free: false, pinned: false });
         self.vregs.len() as u32 - 1
     }
 

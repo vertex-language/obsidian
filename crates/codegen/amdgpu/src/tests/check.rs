@@ -152,6 +152,8 @@ struct State {
     young: Vec<Option<(u32, u32)>>,
     /// Per register: what it holds on every path.
     holds: Vec<Holds>,
+    /// The same for lanes of VGPRs that SGPRs are spilled to, by VGPR and lane.
+    lanes: alloc::collections::BTreeMap<(usize, i64), Holds>,
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
@@ -165,7 +167,7 @@ enum Holds {
 
 impl State {
     fn new() -> Self {
-        Self { vm: vec![None; 512], km: vec![false; 512], ds: vec![false; 512], copied: vec![false; 108], stale: [vec![false; 108], vec![false; 108]], young: vec![None; 512], holds: vec![Holds::Other; 512] }
+        Self { vm: vec![None; 512], km: vec![false; 512], ds: vec![false; 512], copied: vec![false; 108], stale: [vec![false; 108], vec![false; 108]], young: vec![None; 512], holds: vec![Holds::Other; 512], lanes: Default::default() }
     }
 
     fn join(&mut self, o: &State) {
@@ -192,6 +194,7 @@ impl State {
                 *a = Holds::Other;
             }
         }
+        self.lanes.retain(|k, a| o.lanes.get(k) == Some(a));
     }
 }
 
@@ -319,7 +322,8 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
         if lits.len() > 1 {
             errs.push(format!("{}: {} literals", i.text, lits.len()));
         }
-        if is_valu(op) && op != "v_readfirstlane_b32" && op != "v_readlane_b32" && scalars.len() + lits.len() > if gfx942 { 1 } else { 2 } {
+        // (Both of `v_writelane_b32`'s scalar operands are exempt.)
+        if is_valu(op) && !matches!(op, "v_readfirstlane_b32" | "v_readlane_b32" | "v_writelane_b32") && scalars.len() + lits.len() > if gfx942 { 1 } else { 2 } {
             errs.push(format!("{}: {} scalar values on the constant bus", i.text, scalars.len() + lits.len()));
         }
         if ["v_permlane", "v_dual_"].iter().any(|t| op.starts_with(t)) {
@@ -438,7 +442,21 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
                     msgs.push(format!("{}: takes EXEC from a register that does not hold a saved mask", i.text));
                 }
             }
+            let lane = match (i.ops.first(), i.ops.get(1), i.ops.get(2)) {
+                (Some(Tok::V(v, 1)), _, Some(Tok::Int(l))) if op == "v_writelane_b32" => Some((*v, *l)),
+                (_, Some(Tok::V(v, 1)), Some(Tok::Int(l))) if op == "v_readlane_b32" => Some((*v, *l)),
+                _ => None,
+            };
+            if op == "v_writelane_b32" {
+                match lane {
+                    Some(k) => st.lanes.insert(k, held(1)),
+                    None => None,
+                };
+            } else if let Some(Tok::V(v, n)) = i.ops.first() {
+                st.lanes.retain(|k, _| !(*v..*v + *n).contains(&k.0));
+            }
             let now = match (op.trim_end_matches("_b32").trim_end_matches("_b64"), sgpr(0)) {
+                ("v_readlane", _) => lane.and_then(|k| st.lanes.get(&k).copied()).unwrap_or(Holds::Other),
                 ("s_and_saveexec" | "s_or_saveexec", _) => Holds::Saved,
                 ("s_mov", _) if is_exec(1) => Holds::Saved,
                 ("s_mov", _) if i.ops.get(1) == Some(&Tok::Int(0)) => Holds::Entry,
