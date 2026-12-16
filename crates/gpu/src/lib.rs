@@ -6,11 +6,20 @@
 //! - [`reachable`]: the kernels and every function they can reach.
 //! - [`infer_spaces`]: the memory space of every pointer.
 //! - [`reflect`]: what a host needs to launch each kernel.
+//! - [`Cfg`]: dominators, loops and where the threads of a branch meet again.
+//! - [`divergence`]: which values and branches may differ between the threads of a subgroup.
+//! - [`bulk`]: block copies and fills as loads, stores and loops.
+//! - [`math`]: precise `exp`, `log`, `sin`, `pow`... as functions in plain IR.
 
 #![no_std]
 
 extern crate alloc;
 
+pub mod bulk;
+mod cfg;
+mod divergence;
+pub mod math;
+pub mod wide;
 mod reach;
 mod reflect;
 mod spaces;
@@ -21,6 +30,8 @@ mod tests;
 use alloc::string::String;
 use core::fmt;
 
+pub use crate::cfg::{successors, Cfg, Loop};
+pub use crate::divergence::{divergence, Divergence};
 pub use crate::reach::{data_relocs, reachable, Reach};
 pub use crate::reflect::{reflect, KernelReflection, ParamKind, ParamReflection};
 pub use crate::spaces::{incoming, infer_spaces, sym_space, Conflict, Spaces, SymSpace};

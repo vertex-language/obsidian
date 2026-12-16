@@ -36,7 +36,7 @@ tests/
 ├── link.rs         objects, archives, shared libraries, obsidian-ld, LTO
 ├── debug.rs        DWARF, CodeView and unwind tables in every object format
 ├── codegen.rs      which instructions come out: target features, jump tables, register choice
-└── gpu.rs          the same kernels lowered to Metal (AIR) and CUDA (PTX)
+└── gpu.rs          the same kernels lowered to Metal (AIR), CUDA (PTX) and HIP (AMD)
 ```
 
 Rule of thumb for where a new test goes: if it's about what a program
@@ -64,7 +64,8 @@ Environment variables for `filetests`:
 | `FILETEST` | Only run files (and built cases) whose path contains this text, e.g. `FILETEST=memory/atomics` |
 | `FILETEST_TIMEOUT` | Seconds before a file is reported as hung (default 120) |
 
-For `gpu.rs`, set `PTXAS` if `ptxas` isn't on `PATH`.
+For `gpu.rs`, set `PTXAS` if `ptxas` isn't on `PATH`, and `OBSIDIAN_LLVM_BIN` to the folder of
+LLVM's tools to have them read the AMD code.
 
 Each `.obs` file is checked in a child process, several at a time, so a
 crash or hang in generated code fails that file and names the last step it

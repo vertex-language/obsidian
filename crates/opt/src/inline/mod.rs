@@ -3,8 +3,10 @@
 //! - `mod.rs`: Eligibility analysis, per-function `OptAttr` budgets, single-block inlining, and
 //!   cloned-instruction operand remapping.
 //! - `multi_block.rs`: Multi-block CFG callee inlining with caller-block continuation splitting.
+//! - `all.rs`: Inlining every call under a function, for targets without a call stack.
 //! - `outline.rs`: Cold terminal basic-block outlining for `-Oz` / `opt(minsize)` functions.
 
+mod all;
 mod multi_block;
 mod outline;
 
@@ -20,6 +22,7 @@ use crate::{
     recompute_use_counts, OptLevel,
 };
 
+pub use self::all::inline_all_calls;
 use self::multi_block::inline_multi_block_callee;
 pub use self::outline::outline_cold_blocks;
 
@@ -164,13 +167,15 @@ fn inline_impl(
                         && ret_matches
                     {
                         if single_block {
-                            if let Some(ret_val) = inline_single_block_callee(
+                            if let Some(&ret_val) = inline_single_block_callee(
                                 caller,
                                 callee,
                                 &call_args,
                                 &mut new_insts,
                                 &mut hoisted_slots,
-                            ) {
+                            )
+                            .first()
+                            {
                                 if subst.len() <= inst_val.index() {
                                     subst.resize(caller.insts.len(), None);
                                 }
@@ -183,18 +188,19 @@ fn inline_impl(
                             // Multi-block (or trap-ending) callee: split block `b` at this call site!
                             let tail_insts: Vec<Value> = iter.collect();
                             caller.blocks[b].insts = core::mem::take(&mut new_insts);
+                            let has_ret = node.ty != Type::Void && !callee.return_types.is_empty();
                             let cont_ret = inline_multi_block_callee(
                                 caller,
                                 b,
                                 callee,
                                 &call_args,
-                                node.ty,
+                                if has_ret { core::slice::from_ref(&node.ty) } else { &[] },
                                 tail_insts,
                                 &mut hoisted_slots,
                                 cont_counter,
                             );
                             cont_counter += 1;
-                            if let Some(ret_param) = cont_ret {
+                            if let Some(&ret_param) = cont_ret.first() {
                                 if subst.len() <= inst_val.index() {
                                     subst.resize(caller.insts.len(), None);
                                 }
@@ -319,13 +325,14 @@ fn is_inline_candidate(func: &Function, max_insts: usize, cold_syms: &[bool]) ->
     total_live > 0
 }
 
+/// Copies a one-block callee's instructions into `out_insts`; returns the values it returns.
 fn inline_single_block_callee(
     caller: &mut Function,
     callee: &Function,
     call_args: &[Value],
     out_insts: &mut Vec<Value>,
     hoisted_slots: &mut Vec<Value>,
-) -> Option<Value> {
+) -> Vec<Value> {
     let mut val_map: Vec<Value> = vec![Value::NONE; callee.insts.len()];
     for (&param_val, &arg_val) in callee.blocks[0].params.iter().zip(call_args.iter()) {
         val_map[param_val.index()] = arg_val;
@@ -337,7 +344,6 @@ fn inline_single_block_callee(
         if node.op == Opcode::Tombstone || node.op == Opcode::ResultProj {
             continue;
         }
-        let has_second = node.has_second_result();
         remap_non_terminator_node(caller, callee, &mut node, &val_map);
         let new_val = Value(caller.insts.len() as u32);
         node.use_count = 0;
@@ -348,8 +354,8 @@ fn inline_single_block_callee(
         }
         val_map[c_val.index()] = new_val;
 
-        if has_second {
-            let orig_proj = callee.insts[c_val.index() + 1];
+        for c_proj in callee.extra_result_values(c_val) {
+            let orig_proj = callee.insts[c_proj.index()];
             let proj_val = Value(caller.insts.len() as u32);
             caller.insts.push(InstNode {
                 op: Opcode::ResultProj,
@@ -364,7 +370,7 @@ fn inline_single_block_callee(
                 let loc = callee.locs.get(c_val.index()).copied().unwrap_or(SourceLoc::NONE);
                 caller.locs.push(loc);
             }
-            val_map[c_val.index() + 1] = proj_val;
+            val_map[c_proj.index()] = proj_val;
         }
 
         if node.op == Opcode::StackSlot {
@@ -376,10 +382,13 @@ fn inline_single_block_callee(
 
     let ret_node = callee.insts[body[body.len() - 1].index()];
     let ret_list = &callee.value_lists[ret_node.args[0] as usize];
-    ret_list.first().map(|&rv| {
-        let m = val_map[rv.index()];
-        if m == Value::NONE { rv } else { m }
-    })
+    ret_list
+        .iter()
+        .map(|&rv| {
+            let m = val_map[rv.index()];
+            if m == Value::NONE { rv } else { m }
+        })
+        .collect()
 }
 
 

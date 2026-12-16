@@ -128,6 +128,25 @@ fn test_cfg_const_branch_pruning_and_block_merging() {
     assert_eq!(f.blocks.len(), 1);
 }
 
+/// Shift amounts are modulo the width of the type, so `i8` 0x81 shifted by 9 is shifted by 1.
+#[test]
+fn test_narrow_constant_shifts_wrap_at_the_width() {
+    for (op, ty, x, by, want) in [
+        (Opcode::Shl, Type::I8, 0x81, 9, 0x02),
+        (Opcode::ShrU, Type::I8, 0x81, 9, 0x40),
+        (Opcode::ShrS, Type::I8, 0x81, 9, 0xc0),
+        (Opcode::Shl, Type::I16, 0x8001, 17, 0x0002),
+        (Opcode::ShrU, Type::I16, 0x8001, 17, 0x4000),
+        (Opcode::ShrU, Type::I32, 0x8000_0001, 33, 0x4000_0000),
+    ] {
+        let mut func = Function::export("shift", &[], &[]);
+        let (a, b) = (func.iconst(ty, x), func.iconst(ty, by));
+        // (The builder would fold this itself.)
+        let node = obsidian_ir::InstNode { op, flags: 0, args: [a.0, b.0], ..func.insts[a.index()].clone() };
+        assert_eq!(crate::simplify::try_fold_const_with(&func, &node, |v| func.const_bits(v)), Some(want), "{op:?} {ty:?}");
+    }
+}
+
 #[test]
 fn test_sccp_cyclic_constant_and_dead_branch_folding() {
     // Classic SCCP case that local constant folding CANNOT solve alone:

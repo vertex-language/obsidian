@@ -12,9 +12,9 @@
 //!   and a kernel may have one. [`PtxModule::kernels`] says which is which.
 //! - **Pointers** keep the address form of the space `obsidian-gpu` infers for them
 //!   (`ld.global`, `ld.shared`…), and are generic where two spaces meet.
-//! - **Precise math** (`f32.exp`, `f32.sin`…) is computed in `f64` with fdlibm's algorithms,
-//!   since PTX has only approximate instructions; `.fast` math uses those instructions.
-//!   `f64` math is musl's and fdlibm's, with double-double logarithms for `pow`.
+//! - **Precise math** (`f32.exp`, `f64.sin`…) is calls to the functions of
+//!   [`obsidian_gpu::math`], since PTX has only approximate instructions; `.fast` math uses
+//!   those instructions.
 //! - **`f16` and `bf16`** live in 16-bit registers: `f16` add/sub/mul/fma are native, the rest
 //!   is computed in `f32` and rounded once (bf16 conversions on `sm_75` and older are integer
 //!   round-to-nearest-even). **`v32`/`v64`/`v128`** are one, two or four `%rq` words; `f16`
@@ -115,6 +115,8 @@ pub fn lower_module(m: &ir::Module, opts: &PtxOptions) -> Result<PtxModule, PtxE
     if sm < MIN_SM {
         return Err(PtxError::new(format!("sm_{sm} is older than the oldest supported target, sm_{MIN_SM}")));
     }
+    let expanded = obsidian_gpu::math::expand_math(m, opts.fast_math);
+    let m = expanded.as_ref().unwrap_or(m);
     let (text, ptx) = lower::lower(m, sm, opts)?;
     if m.target.os_version != (0, 0) && ptx > m.target.os_version {
         let (a, b) = m.target.os_version;

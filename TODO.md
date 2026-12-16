@@ -34,7 +34,8 @@ Everything already implemented—131/131 `.obs` opcodes (including `inline_asm`,
   - [x] `obsidian-codegen-air` (Apple GPU AIR 2.5–2.8 / `.metallib`: macOS, iOS, visionOS)
   - [x] `obsidian-codegen-nvptx` (NVIDIA PTX 64-bit)
   - [ ] `obsidian-isa-spirv` (Khronos SPIR-V)
-  - [ ] `obsidian-isa-amdgpu` (GCN / RDNA / CDNA)
+  - [x] `obsidian-codegen-amdgpu` (AMD RDNA3 and RDNA4, wave32 / `.hsaco`)
+  - [ ] `obsidian-codegen-amdgpu`: CDNA (`gfx942`), wave64
   - [ ] `obsidian-isa-directx` (DXIL)
   - [ ] `obsidian-isa-ve` (NEC SX-Aurora)
 - [ ] **Embedded / MCU / DSP Targets:**

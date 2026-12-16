@@ -1,0 +1,39 @@
+export kernel fn @math64(%xs: ptr(device, f64, read), %ys: ptr(device, f64, read), %out: ptr(device, f64), %n: i32) {
+entry:
+    %t = gpu.thread_id.x
+    %ok = i32.cmp.ult %t, %n
+    br_if %ok, body, done
+body:
+    %eight = i32.const 8
+    %off = i32.mul %t, %eight
+    %off64 = i64.ext.u %off
+    %px = ptr.add %xs, %off64
+    %x = f64.load %px
+    %py = ptr.add %ys, %off64
+    %y = f64.load %py
+    %c72 = i32.const 72
+    %row = i32.mul %t, %c72
+    %row64 = i64.ext.u %row
+    %o = ptr.add %out, %row64
+    %r0 = f64.exp %x
+    f64.store %o, %r0
+    %r1 = f64.exp2 %x
+    f64.store %o, %r1, offset=8
+    %r2 = f64.log %x
+    f64.store %o, %r2, offset=16
+    %r3 = f64.log2 %x
+    f64.store %o, %r3, offset=24
+    %r4 = f64.sin %x
+    f64.store %o, %r4, offset=32
+    %r5 = f64.cos %x
+    f64.store %o, %r5, offset=40
+    %r6 = f64.tan.fast %x
+    f64.store %o, %r6, offset=48
+    %r7 = f64.pow %x, %y
+    f64.store %o, %r7, offset=56
+    %r8 = f64.rsqrt %x
+    f64.store %o, %r8, offset=64
+    br done
+done:
+    ret
+}

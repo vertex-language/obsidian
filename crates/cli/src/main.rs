@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use obsidian::{codegen_air, codegen_nvptx, ir, jit, ld, obj, opt};
+use obsidian::{codegen_air, codegen_amdgpu, codegen_nvptx, ir, jit, ld, obj, opt};
 
 fn usage() -> ! {
     eprintln!(
@@ -14,7 +14,7 @@ fn usage() -> ! {
            obsidian verify  <input.obs> [--strict]\n\
            obsidian opt     <input.obs> [-O0|-O1|-O2|-O3] [-o <output.obs>]\n\
            obsidian compile <input.obs> [--target=<t>] [-O0|-O1|-O2|-O3] [-o <output.o>]\n\
-                            [--emit=metallib|air|air-ll|ptx] [--fast-math]   (GPU targets)\n\
+                            [--emit=metallib|air|air-ll|ptx|hsaco|asm] [--fast-math]   (GPU targets)\n\
            obsidian build   <inputs.obs...> [--target=<t>] [--features=<spec>] [-O0|-O1|-O2|-O3] [--entry=<name>]\n\
                             [--dynamic | --pie | --shared [--soname=<name>]] [--lib=<path[:sym1,sym2]>] [--no-sign] [-o <out>]\n\
            obsidian run     <input.obs> [-O0|-O1|-O2|-O3] [--fn=<name>]\n\
@@ -23,7 +23,8 @@ fn usage() -> ! {
            x86_64-linux | x86_64-macos | x86_64-windows |\n\
            aarch64-linux | aarch64-macos | aarch64-windows |\n\
            air64-macos13 | air64-macos14 | air64-macos15 | air64-macos26   (Apple GPU, .metallib)\n\
-           nvptx64 | nvptx64-sm80 | nvptx64-sm90 | nvptx64-sm86-ptx7.1   (NVIDIA GPU, .ptx; default sm_75)"
+           nvptx64 | nvptx64-sm80 | nvptx64-sm90 | nvptx64-sm86-ptx7.1   (NVIDIA GPU, .ptx; default sm_75)\n\
+           amdgpu-gfx1100 | amdgpu-gfx1201 | amdgpu-gfx11-generic | amdgpu-gfx12-generic   (AMD GPU, .hsaco)"
     );
     process::exit(2);
 }
@@ -45,6 +46,7 @@ fn parse_target_flag(s: &str) -> Option<ir::Target> {
         "air64" | "air64-macos" => Some(ir::Target::air64_macos(13, 0)),
         s if s.starts_with("air64") => ir::parse_air_triple(s),
         s if s.starts_with("nvptx64") => ir::parse_nvptx_triple(s),
+        s if s.starts_with("amdgpu") || s.starts_with("amdgcn") => ir::parse_amdgpu_triple(s),
         _ => None,
     }
 }
@@ -258,6 +260,10 @@ fn main() {
         for path in &input_paths {
             let mut module =
                 load_and_verify_module(path, target_override, feature_flags.as_deref(), strict);
+            if module.target.arch.is_gpu() {
+                eprintln!("error: `{path}` is for a GPU ({}): use `obsidian compile`", module.target.arch.as_str());
+                process::exit(1);
+            }
             if first_mod_name.is_empty() {
                 first_mod_name = module.name.clone();
             }
@@ -503,6 +509,33 @@ fn main() {
                 ptx.ptx.1,
                 names.join(", ")
             );
+        }
+        "compile" if module.target.arch == ir::Arch::AmdGpu => {
+            let options = codegen_amdgpu::AmdgpuOptions { fast_math };
+            let obj = obsidian::compile_module_to_hsaco_opt(&mut module, opt_level, &options).unwrap_or_else(|e| {
+                eprintln!("{}: {e}", input_paths[0]);
+                process::exit(1);
+            });
+            let (bytes, ext, what) = match emit.as_deref().unwrap_or("hsaco") {
+                "hsaco" => (obj.bytes, "hsaco", "code object"),
+                "asm" => (obj.asm.into_bytes(), "s", "assembly"),
+                other => {
+                    eprintln!("error: unknown --emit `{other}` for amdgpu (hsaco, asm)");
+                    process::exit(2);
+                }
+            };
+            let dst = out_path.unwrap_or_else(|| format!("{}.{ext}", module.name));
+            if dst == "-" {
+                use std::io::Write;
+                std::io::stdout().write_all(&bytes).unwrap();
+                return;
+            }
+            fs::write(&dst, &bytes).unwrap_or_else(|e| {
+                eprintln!("error writing `{dst}`: {e}");
+                process::exit(1);
+            });
+            let names: Vec<&str> = obj.kernels.iter().map(|k| k.name.as_str()).collect();
+            println!("Wrote {what} ({} bytes, {}, kernels: {}) -> {dst}", bytes.len(), obj.proc, names.join(", "));
         }
         "compile" => {
             if emit.is_some() || fast_math {

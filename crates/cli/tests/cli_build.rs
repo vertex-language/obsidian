@@ -188,3 +188,45 @@ entry:
     );
     assert_eq!(stdout, "Hello from obsidian build CLI!\n");
 }
+
+/// `--target=amdgpu-...` writes a code object, or the assembly; what can't work says why.
+#[test]
+fn test_obsidian_cli_compile_amdgpu() {
+    let obs = std::env::temp_dir().join(format!("obsidian_cli_amdgpu_{}.obs", std::process::id()));
+    let out = obs.with_extension("hsaco");
+    let text = "
+module @doubler
+
+export kernel fn @twice(%p: ptr(device, i32)) {
+entry:
+    %x = i32.load %p
+    %y = i32.add %x, %x
+    i32.store %p, %y
+    ret
+}
+";
+    fs::write(&obs, text).unwrap();
+    let run = |cmd: &str, args: &[&str]| Command::new(env!("CARGO_BIN_EXE_obsidian")).arg(cmd).arg(&obs).args(args).output().unwrap();
+    let (stdout, stderr) = (|o: &std::process::Output| String::from_utf8_lossy(&o.stdout).into_owned(), |o: &std::process::Output| String::from_utf8_lossy(&o.stderr).into_owned());
+
+    let o = run("compile", &["--target=amdgpu-gfx1100", "-O2", "-o", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert!(stdout(&o).contains("gfx1100, kernels: twice"), "{}", stdout(&o));
+    let file = fs::read(&out).unwrap();
+    assert_eq!((&file[..4], file[18]), (&b"\x7fELF"[..], 224));
+
+    let o = run("compile", &["--target=amdgpu-gfx1201", "--emit=asm", "-o", "-"]);
+    assert!(stdout(&o).starts_with("twice:") && stdout(&o).contains("s_wait_loadcnt"), "{}{}", stdout(&o), stderr(&o));
+
+    for (cmd, args, what) in [
+        ("compile", &["--target=amdgpu-gfx1100", "--emit=ptx"][..], "(hsaco, asm)"),
+        ("compile", &["--target=amdgpu-gfx942"], "gfx942 is not supported yet"),
+        ("compile", &["--target=amdgpu-gfx9999"], "unknown target"),
+        ("build", &["--target=amdgpu-gfx1100"], "use `obsidian compile`"),
+    ] {
+        let o = run(cmd, args);
+        assert!(!o.status.success() && stderr(&o).contains(what), "{args:?}: {}", stderr(&o));
+    }
+    let _ = fs::remove_file(&obs);
+    let _ = fs::remove_file(&out);
+}

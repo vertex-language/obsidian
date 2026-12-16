@@ -8,6 +8,7 @@ pub(super) fn count_op(func: &Function, op: Opcode) -> usize {
         .count()
 }
 
+mod inline_all;
 mod inlining_size;
 mod lto;
 mod sroa_mem2reg;

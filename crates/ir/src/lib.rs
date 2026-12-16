@@ -33,9 +33,13 @@ pub use crate::node::{
 pub use crate::opcode::{
     AtomicRmwOp, FloatCC, GpuOp, IntCC, LoadExtKind, MathOp, MemOrder, Opcode, TrapReason,
 };
-pub use crate::parse::{parse_air_triple, parse_module, parse_nvptx_triple, ParseError};
+pub use crate::parse::{
+    parse_air_triple, parse_amdgpu_triple, parse_module, parse_nvptx_triple, ParseError,
+};
 pub use crate::target::{
-    AArch64Features, Abi, Arch, Endian, ObjFormat, Os, Target, TlsModel, X86Features,
+    AArch64Features, Abi, AmdGpuFamily, AmdGpuFeatures, AmdGpuProc, Arch, Endian, ObjFormat, Os,
+    AMDGPU_PROCS,
+    Target, TlsModel, X86Features,
 };
 pub use crate::types::{
     bf16_bits_to_f32, f16_bits_to_f32, f32_to_bf16_bits, f32_to_f16_bits, CallConv, Linkage,

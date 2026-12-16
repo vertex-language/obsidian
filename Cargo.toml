@@ -27,10 +27,13 @@ obsidian-codegen-air.workspace = true
 obsidian-codegen-nvptx.workspace = true
 obsidian-llvm-bc.workspace = true
 obsidian-metallib.workspace = true
+obsidian-hsaco.workspace = true
+obsidian-codegen-amdgpu.workspace = true
 obsidian-isa-x86.workspace = true
 obsidian-isa-systemz.workspace = true
 obsidian-isa-m68k.workspace = true
 obsidian-isa-aarch64.workspace = true
+obsidian-isa-amdgpu.workspace = true
 obsidian-jit = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -50,6 +53,7 @@ members = [
     "crates/isa/systemz",
     "crates/isa/m68k",
     "crates/isa/aarch64",
+    "crates/isa/amdgpu",
     "crates/ir",
     "crates/opt",
     "crates/abi",
@@ -66,6 +70,8 @@ members = [
     "crates/obj/jit",
     "crates/obj/llvm-bc",
     "crates/obj/metallib",
+    "crates/obj/hsaco",
+    "crates/codegen/amdgpu",
     "crates/codegen/x86",
     "crates/codegen/aarch64",
     "crates/codegen/systemz",
@@ -81,6 +87,7 @@ default-members = [
     "crates/isa/systemz",
     "crates/isa/m68k",
     "crates/isa/aarch64",
+    "crates/isa/amdgpu",
     "crates/ir",
     "crates/opt",
     "crates/abi",
@@ -96,6 +103,8 @@ default-members = [
     "crates/obj/sysroot",
     "crates/obj/llvm-bc",
     "crates/obj/metallib",
+    "crates/obj/hsaco",
+    "crates/codegen/amdgpu",
     "crates/obj/jit",
     "crates/codegen/x86",
     "crates/codegen/aarch64",
@@ -118,6 +127,7 @@ obsidian-isa-x86 = { path = "crates/isa/x86" }
 obsidian-isa-systemz = { path = "crates/isa/systemz" }
 obsidian-isa-m68k = { path = "crates/isa/m68k" }
 obsidian-isa-aarch64 = { path = "crates/isa/aarch64" }
+obsidian-isa-amdgpu = { path = "crates/isa/amdgpu" }
 obsidian-ir = { path = "crates/ir" }
 obsidian-opt = { path = "crates/opt" }
 obsidian-abi = { path = "crates/abi" }
@@ -134,6 +144,8 @@ obsidian-sysroot = { path = "crates/obj/sysroot" }
 obsidian-jit = { path = "crates/obj/jit" }
 obsidian-llvm-bc = { path = "crates/obj/llvm-bc" }
 obsidian-metallib = { path = "crates/obj/metallib" }
+obsidian-hsaco = { path = "crates/obj/hsaco" }
+obsidian-codegen-amdgpu = { path = "crates/codegen/amdgpu" }
 obsidian-codegen-air = { path = "crates/codegen/air" }
 obsidian-codegen-nvptx = { path = "crates/codegen/nvptx" }
 obsidian-gpu = { path = "crates/gpu" }

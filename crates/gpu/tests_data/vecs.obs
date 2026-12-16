@@ -1,0 +1,162 @@
+fn @dev(%a: v128, %b: v128) -> v128 {
+entry:
+    %d = v128.sub.i32x4 %a, %b
+    ret %d
+}
+
+export kernel fn @vecs(%in: ptr(device, i32, read), %out: ptr(device, i32), %flag: i32) {
+entry:
+    %a = v128.load %in
+    %b = v128.load %in, offset=16
+    %c = v128.load %in, offset=32
+    %fa = v128.load %in, offset=48
+    %fb = v128.load %in, offset=64
+    %fc = v128.load %in, offset=80
+    %da = v128.load %in, offset=96
+    %db = v128.load %in, offset=112
+    %dc = v128.load %in, offset=128
+    %ha = v128.load %in, offset=144
+    %hb = v128.load %in, offset=160
+    %hc = v128.load %in, offset=176
+    %ga = v128.load %in, offset=192
+    %gb = v128.load %in, offset=208
+    %gc = v128.load %in, offset=224
+    %ix = v128.load %in, offset=240
+    %h4 = v64.load %in, offset=256, align=8
+    %f2 = v64.load %in, offset=264, align=8
+    %q = v32.load %in, offset=272
+    %r0 = v128.add.i32x4 %a, %b
+    v128.store %out, %r0
+    %r1 = v128.sub.i16x8 %a, %b
+    v128.store %out, %r1, offset=16
+    %r2 = v128.mul.i8x16 %a, %b
+    v128.store %out, %r2, offset=32
+    %r3 = v128.mul.i64x2 %a, %b
+    v128.store %out, %r3, offset=48
+    %r4 = v128.sub.i64x2 %a, %b
+    v128.store %out, %r4, offset=64
+    %r5 = v128.add.i8x16 %a, %b
+    v128.store %out, %r5, offset=80
+    %r6 = v128.add.f32x4 %fa, %fb
+    v128.store %out, %r6, offset=96
+    %r7 = v128.fma.f32x4 %fa, %fb, %fc
+    v128.store %out, %r7, offset=112
+    %r8 = v128.fma.f64x2 %da, %db, %dc
+    v128.store %out, %r8, offset=128
+    %r9 = v128.add.f16x8 %ha, %hb
+    v128.store %out, %r9, offset=144
+    %r10 = v128.fma.f16x8 %ha, %hb, %hc
+    v128.store %out, %r10, offset=160
+    %r11 = v128.mul.bf16x8 %ga, %gb
+    v128.store %out, %r11, offset=176
+    %r12 = v128.fma.bf16x8 %ga, %gb, %gc
+    v128.store %out, %r12, offset=192
+    %r13 = v128.bitselect %c, %a, %b
+    v128.store %out, %r13, offset=208
+    %r14 = v128.shuffle %a, %b, [16, 17, 18, 19, 0, 1, 2, 3, 20, 21, 22, 23, 4, 5, 6, 7]
+    v128.store %out, %r14, offset=224
+    %r15 = v128.shuffle %a, %b, [0, 31, 5, 22, 9, 14, 27, 3, 18, 1, 30, 12, 7, 25, 16, 11]
+    v128.store %out, %r15, offset=240
+    %r16 = v128.swizzle %a, %ix
+    v128.store %out, %r16, offset=256
+    %r17 = v128.load %in, offset=4, align=4
+    v128.store %out, %r17, offset=272
+    %r18 = v128.load %in, offset=1, align=1
+    v128.store %out, %r18, offset=288
+    %r19 = v128.load %in, offset=2, align=2
+    v128.store %out, %r19, offset=304
+    %e8 = v128.extract_lane.i8x16 %a, 5
+    %r20 = v128.splat.i8x16 %e8
+    v128.store %out, %r20, offset=320
+    %e16 = v128.extract_lane.i16x8 %b, 3
+    %r21 = v128.splat.i16x8 %e16
+    v128.store %out, %r21, offset=336
+    %e64 = v128.extract_lane.i64x2 %a, 1
+    %r22 = v128.splat.i64x2 %e64
+    v128.store %out, %r22, offset=352
+    %ef = v128.extract_lane.f32x4 %fb, 2
+    %r23 = v128.splat.f32x4 %ef
+    v128.store %out, %r23, offset=368
+    %eb0 = v128.extract_lane.i8x16 %b, 0
+    %r24 = v128.replace_lane.i8x16 %a, %eb0, 9
+    v128.store %out, %r24, offset=384
+    %ea7 = v128.extract_lane.i16x8 %a, 7
+    %r25 = v128.replace_lane.i16x8 %b, %ea7, 6
+    v128.store %out, %r25, offset=400
+    %eb64 = v128.extract_lane.i64x2 %b, 0
+    %r26 = v128.replace_lane.i64x2 %a, %eb64, 0
+    v128.store %out, %r26, offset=416
+    %eh1 = v128.extract_lane.f16x8 %hb, 1
+    %r27 = v128.replace_lane.f16x8 %ha, %eh1, 4
+    v128.store %out, %r27, offset=432
+    %zero = i32.const 0
+    %on = i32.cmp.ne %flag, %zero
+    %r28 = v128.select %on, %a, %b
+    v128.store %out, %r28, offset=448
+    %r29 = call @dev(%a, %b) -> v128
+    %r29b = v128.add.i32x4 %r29, %c
+    v128.store %out, %r29b, offset=464
+    %h4s = v64.add.f16x4 %h4, %h4
+    v64.store %out, %h4s, offset=480, align=8
+    %f2s = v64.add.f32x2 %f2, %f2
+    v64.store %out, %f2s, offset=488, align=8
+    %q2 = v32.mul.f16x2 %q, %q
+    v32.store %out, %q2, offset=496
+    %f2i = i64.bitcast %f2
+    %f2v = v64.bitcast %f2i
+    %f2e = v64.extract_lane.f32x2 %f2v, 1
+    f32.store %out, %f2e, offset=500
+    %e4 = v64.extract_lane.f16x4 %h4, 3
+    %e4i = i16.bitcast %e4
+    %e4w = i32.ext.u %e4i
+    i32.store %out, %e4w, offset=504
+    %s0 = v128.bitmask.i8x16 %a
+    i32.store %out, %s0, offset=512
+    %s1 = v128.bitmask.i16x8 %a
+    i32.store %out, %s1, offset=516
+    %s2 = v128.bitmask.i32x4 %a
+    i32.store %out, %s2, offset=520
+    %s3 = v128.bitmask.i64x2 %a
+    i32.store %out, %s3, offset=524
+    %s4b = v128.reduce_add.i8x16 %a
+    %s4 = i32.ext.u %s4b
+    i32.store %out, %s4, offset=528
+    %s5b = v128.reduce_min.i8x16.s %a
+    %s5 = i32.ext.s %s5b
+    i32.store %out, %s5, offset=532
+    %s6h = v128.reduce_max.i16x8.u %a
+    %s6 = i32.ext.u %s6h
+    i32.store %out, %s6, offset=536
+    %s7 = v128.reduce_add.i32x4 %a
+    i32.store %out, %s7, offset=540
+    %s8 = v128.reduce_min.i32x4.s %a
+    i32.store %out, %s8, offset=544
+    %s9f = v128.reduce_max.f32x4 %fa
+    %s9 = i32.bitcast %s9f
+    i32.store %out, %s9, offset=548
+    %s10h = v128.reduce_add.f16x8 %ha
+    %s10i = i16.bitcast %s10h
+    %s10 = i32.ext.u %s10i
+    i32.store %out, %s10, offset=552
+    %s11l = v128.reduce_add.i64x2 %a
+    %s11 = i32.trunc %s11l
+    i32.store %out, %s11, offset=556
+    %s12 = v128.reduce_max.i32x4.u %a
+    i32.store %out, %s12, offset=560
+    %s13h = v128.reduce_min.bf16x8 %ga
+    %s13i = i16.bitcast %s13h
+    %s13 = i32.ext.u %s13i
+    i32.store %out, %s13, offset=564
+    %s14f = v128.reduce_add.f32x4 %fa
+    %s14 = i32.bitcast %s14f
+    i32.store %out, %s14, offset=568
+    %s15d = v128.extract_lane.f64x2 %da, 1
+    %s15 = i64.bitcast %s15d
+    i64.store %out, %s15, offset=576
+    %s16 = v128.reduce_max.i16x8.s %b
+    %s16w = i32.ext.s %s16
+    i32.store %out, %s16w, offset=584
+    v128.store %out, %r0, offset=601, align=1
+    v128.store %out, %r1, offset=622, align=2
+    ret
+}

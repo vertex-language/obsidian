@@ -1,0 +1,13 @@
+[package]
+name = "obsidian-codegen-amdgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Obsidian #![no_std] AMD GPU backend: kernels to GFX11 and GFX12 machine code in a .hsaco code object"
+
+[dependencies]
+obsidian-ir.workspace = true
+obsidian-gpu.workspace = true
+obsidian-isa-amdgpu.workspace = true
+obsidian-hsaco.workspace = true
+obsidian-opt.workspace = true

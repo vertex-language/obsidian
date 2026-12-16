@@ -1,0 +1,45 @@
+export kernel fn @warph(%out: ptr(device, i16)) {
+entry:
+    %tid = gpu.thread_id.x
+    %lid = gpu.lane_id
+    %lf = f32.from_int.u %lid
+    %half = f32.const 0.5
+    %q = f32.const 0.25
+    %t = f32.mul %lf, %half
+    %u = f32.add %t, %q
+    %x = f16.demote %u
+    %big = f32.const 1000.0
+    %ub = f32.mul %u, %big
+    %y = bf16.demote %ub
+    %one = i32.const 1
+    %three = i32.const 3
+    %r0 = f16.gpu.shuffle.xor %x, %one
+    %r1 = f16.gpu.broadcast %x, %three
+    %r2 = f16.gpu.reduce.add %x
+    %r3 = f16.gpu.reduce.max %x
+    %r4 = f16.gpu.scan.incl.add %x
+    %r5 = bf16.gpu.reduce.add %y
+    %r6 = bf16.gpu.shuffle.xor %y, %one
+    %r7 = bf16.gpu.reduce.min %y
+    %c16 = i32.const 16
+    %slot = i32.mul %tid, %c16
+    %slot64 = i64.ext.u %slot
+    %p = ptr.add %out, %slot64
+    %i0 = i16.bitcast %r0
+    i16.store %p, %i0
+    %i1 = i16.bitcast %r1
+    i16.store %p, %i1, offset=2
+    %i2 = i16.bitcast %r2
+    i16.store %p, %i2, offset=4
+    %i3 = i16.bitcast %r3
+    i16.store %p, %i3, offset=6
+    %i4 = i16.bitcast %r4
+    i16.store %p, %i4, offset=8
+    %i5 = i16.bitcast %r5
+    i16.store %p, %i5, offset=10
+    %i6 = i16.bitcast %r6
+    i16.store %p, %i6, offset=12
+    %i7 = i16.bitcast %r7
+    i16.store %p, %i7, offset=14
+    ret
+}

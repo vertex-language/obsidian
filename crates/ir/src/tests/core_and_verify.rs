@@ -178,3 +178,37 @@ fn test_verifier_catches_module_reloc_and_call_sym_errors() {
     assert!(errs.iter().any(|e| e.message.contains("exceeding buffer length")));
     assert!(errs.iter().any(|e| e.message.contains("expected Function or ExternFn")));
 }
+
+/// Constants folded as they are built: in the operands' width, shift amounts modulo it.
+#[test]
+fn builder_folds_in_the_type_width() {
+    let mut f = ir::Function::export("f", &[], &[]);
+    let mut check = |op: ir::Opcode, ty: ir::Type, a: i128, b: i128, want: u128| {
+        let mut k = |x: i128| if ty == ir::Type::I128 { f.i128_const(x) } else { f.iconst(ty, x as i64) };
+        let (a, b) = (k(a), k(b));
+        let r = f.binop(op, ty, a, b);
+        let mask = match ty {
+            ir::Type::I8 => 0xff,
+            ir::Type::I32 => 0xffff_ffff,
+            ir::Type::I64 => u128::from(u64::MAX),
+            _ => u128::MAX,
+        };
+        assert_eq!(f.const_bits_i128(r).map(|x| x & mask), Some(want), "{op:?} {ty:?}");
+    };
+    check(ir::Opcode::ShrU, ir::Type::I8, -127, 1, 0x40);
+    check(ir::Opcode::Shl, ir::Type::I8, 7, 10, 0x1c);
+    check(ir::Opcode::ShrU, ir::Type::I32, i32::MIN.into(), 4, 0x0800_0000);
+    check(ir::Opcode::Shl, ir::Type::I32, 1, 33, 2);
+    check(ir::Opcode::ShrU, ir::Type::I64, -1, 60, 15);
+    check(ir::Opcode::Shl, ir::Type::I128, 1, 100, 1 << 100);
+    check(ir::Opcode::ShrU, ir::Type::I128, -1, 64, u64::MAX.into());
+    check(ir::Opcode::Mul, ir::Type::I128, 1 << 40, 1 << 40, 1 << 80);
+    check(ir::Opcode::Add, ir::Type::I128, i64::MAX.into(), 1, 1 << 63);
+    check(ir::Opcode::Sub, ir::Type::I128, 0, 1, u128::MAX);
+    // Low half 0 (or 1) is not 0 (or 1).
+    let mut f = ir::Function::export("g", &[ir::Type::I128], &[]);
+    let [x] = f.params();
+    let (high, high1) = (f.i128_const(1 << 64), f.i128_const((1 << 64) + 1));
+    assert_ne!(f.binop(ir::Opcode::Add, ir::Type::I128, x, high), x);
+    assert_ne!(f.binop(ir::Opcode::Mul, ir::Type::I128, x, high1), x);
+}

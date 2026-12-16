@@ -138,6 +138,7 @@ pub(super) fn decode_os(raw: u8, pos: usize) -> Result<Os, BitcodeError> {
         7 => Ok(Os::Wasi),
         8 => Ok(Os::Cuda),
         9 => Ok(Os::VisionOs),
+        10 => Ok(Os::AmdHsa),
         _ => Err(BitcodeError::new(pos, format!("invalid Os tag {raw}"))),
     }
 }
@@ -172,6 +173,7 @@ pub(super) fn decode_obj_format(raw: u8, pos: usize) -> Result<ObjFormat, Bitcod
         4 => Ok(ObjFormat::Raw),
         5 => Ok(ObjFormat::MetalLib),
         6 => Ok(ObjFormat::Ptx),
+        7 => Ok(ObjFormat::Hsaco),
         _ => Err(BitcodeError::new(pos, format!("invalid ObjFormat tag {raw}"))),
     }
 }

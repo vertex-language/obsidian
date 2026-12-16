@@ -113,3 +113,127 @@ entry:
     assert_eq!(k.params[1].kind, ParamKind::Scalar(Type::I32));
     assert_eq!(k.params[1].size, 4);
 }
+
+/// The `i`th instruction of block `b` in the first function.
+fn at(m: &Module, b: usize, i: usize) -> Value {
+    m.functions[0].blocks[b].insts[i]
+}
+
+#[test]
+fn divergence_follows_ids_data_and_joins() {
+    let m = module(
+        r#"
+export kernel fn @k(%a: ptr(device, i32), %n: i32) {
+entry:
+    %lid = gpu.local_id.x
+    %gid = gpu.group_id.x
+    %u = i32.add %gid, %n
+    %d = i32.add %lid, %u
+    %c = i32.cmp.ult %d, %n
+    %cu = i32.cmp.ult %u, %n
+    br_if %cu, uni, join(%u)
+uni:
+    %x = i32.load %a
+    br_if %c, then, join(%x)
+then:
+    br join(%u)
+join(%j: i32):
+    %first = i32.gpu.broadcast_first %d
+    ret
+}
+"#,
+    );
+    let f = &m.functions[0];
+    let d = divergence(f, |_| false);
+    let dv = |v: Value| d.is_divergent(v);
+    let (lid, gid, u, dd, c, cu) = (at(&m, 0, 0), at(&m, 0, 1), at(&m, 0, 2), at(&m, 0, 3), at(&m, 0, 4), at(&m, 0, 5));
+    assert_eq!(f.insts[lid.index()].op, Opcode::Gpu);
+    assert!(dv(lid) && dv(dd) && dv(c));
+    assert!(!dv(gid) && !dv(u) && !dv(cu) && !dv(at(&m, 1, 0)), "uniform ids, arguments and loads");
+    assert!(!dv(at(&m, 3, 0)), "broadcast_first is the same in every thread");
+    // `join` is where the paths from the divergent branch in `uni` meet.
+    assert!(dv(f.blocks[3].params[0]), "sync dependence");
+    assert!(d.branch[1] && !d.branch[0]);
+}
+
+#[test]
+fn uniform_join_stays_uniform() {
+    let m = module(
+        r#"
+export kernel fn @k(%n: i32) {
+entry:
+    %gid = gpu.group_id.x
+    %c = i32.cmp.ult %gid, %n
+    br_if %c, a, b
+a:
+    br join(%gid)
+b:
+    br join(%n)
+join(%j: i32):
+    ret
+}
+"#,
+    );
+    let d = divergence(&m.functions[0], |_| false);
+    assert!(!d.is_divergent(m.functions[0].blocks[3].params[0]));
+    assert!(d.branch.iter().all(|&b| !b));
+}
+
+/// A loop threads leave on different trips: its counter is uniform inside and divergent after.
+#[test]
+fn values_leaving_a_divergent_loop() {
+    let m = module(
+        r#"
+export kernel fn @k(%out: ptr(device, i32), %n: i32) {
+entry:
+    %lid = gpu.local_id.x
+    %zero = i32.const 0
+    br head(%zero)
+head(%i: i32):
+    %sq = i32.mul %i, %i
+    %go = i32.cmp.ult %i, %lid
+    br_if %go, body, after
+body:
+    %one = i32.const 1
+    %next = i32.add %i, %one
+    br head(%next)
+after:
+    %r = i32.add %sq, %n
+    %s = i32.add %n, %n
+    ret
+}
+"#,
+    );
+    let f = &m.functions[0];
+    let d = divergence(f, |_| false);
+    let (i, sq) = (f.blocks[1].params[0], at(&m, 1, 0));
+    assert!(!d.is_divergent(i) && !d.is_divergent(sq), "every thread in the loop is on the same trip");
+    assert!(d.branch[1] && d.divergent_loop == [true]);
+    assert!(d.escapes(sq, 3) && !d.escapes(sq, 2) && d.is_divergent_in(i, 3));
+    assert!(d.is_divergent(at(&m, 3, 0)) && !d.is_divergent(at(&m, 3, 1)));
+}
+
+/// Graphs given as successor lists: joins, loops, reducibility.
+#[test]
+fn joins_and_loops() {
+    let cfg = |s: &[&[usize]]| Cfg::from_succs(s.iter().map(|x| x.to_vec()).collect());
+    // if/else, then a one-sided if.
+    let c = cfg(&[&[1, 2], &[3], &[3], &[4, 5], &[5], &[]]);
+    assert_eq!((c.join(0), c.join(3)), (Some(3), Some(5)));
+    assert!(c.loops.is_empty() && c.reducible);
+    // A loop with a break: 1 is the header, 2 may break to 4, 3 is the latch.
+    let c = cfg(&[&[1], &[2, 4], &[3, 4], &[1], &[]]);
+    assert_eq!((c.join(1), c.join(2)), (Some(4), Some(4)));
+    assert_eq!(c.loops.len(), 1);
+    assert_eq!((c.loops[0].header, c.loops[0].latches.as_slice()), (1, &[3][..]));
+    assert!(c.region(2)[1] && !c.region(2)[4]);
+    // 2 is the nearest post-dominator of 1's branch, but threads going back to 1 reach it on
+    // a later trip than the others, which may leave the loop from there.
+    let c = cfg(&[&[1], &[1, 2], &[1, 3], &[]]);
+    assert_eq!(c.join(1), Some(3));
+    // One side ends the function elsewhere; one never ends.
+    let c = cfg(&[&[1, 2], &[], &[3, 4], &[3], &[]]);
+    assert_eq!((c.join(0), c.join(2)), (None, None));
+    // Two ways into a cycle.
+    assert!(!cfg(&[&[1, 2], &[2], &[1, 3], &[]]).reducible);
+}

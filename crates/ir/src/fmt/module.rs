@@ -20,7 +20,16 @@ impl fmt::Display for Module {
         if self.target.tls_model == crate::target::TlsModel::Emulated {
             f.write_str(", tls=emulated")?;
         }
-        if self.target.gpu != 0 && self.target.arch == crate::target::Arch::NvPtx64 {
+        if let Some(proc) = self.target.amdgpu_proc() {
+            write!(f, ", gpu={}, co={}", proc.name, self.target.os_version.0)?;
+            if self.target.wave_size() == 64 && !proc.family.wave64_only() {
+                f.write_str(", wave=64")?;
+            }
+            let feats = crate::target::AmdGpuFeatures::spelling(self.target.features);
+            if !feats.is_empty() {
+                write!(f, ", features=\"{feats}\"")?;
+            }
+        } else if self.target.gpu != 0 && self.target.arch == crate::target::Arch::NvPtx64 {
             write!(f, ", gpu=sm_{}", self.target.gpu)?;
             if self.target.os_version != (0, 0) {
                 write!(f, ", ptx={}.{}", self.target.os_version.0, self.target.os_version.1)?;

@@ -169,3 +169,108 @@ entry:
     let m = parse_module("module @k\ntarget arch=nvptx64, os=cuda, abi=none\n").unwrap();
     assert_eq!(m.target.gpu, 75);
 }
+
+#[test]
+fn amdgpu_target_parses_and_round_trips() {
+    let src = r#"module @k
+target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx1100, co=5
+
+export kernel fn @k(%out: ptr(device, f32), %n: i32) {
+entry:
+    %tid = gpu.thread_id.x
+    %x = f32.from_int.u %tid
+    f32.store %out, %x
+    ret
+}
+"#;
+    let m = parse_module(src).unwrap();
+    assert_eq!((m.target.arch, m.target.os, m.target.obj_format), (Arch::AmdGpu, Os::AmdHsa, ObjFormat::Hsaco));
+    assert_eq!(m.target.gpu, 0x41);
+    assert_eq!(m.target.os_version, (5, 0));
+    assert_eq!(m.target.wave_size(), 32);
+    let proc = m.target.amdgpu_proc().unwrap();
+    assert_eq!((proc.name, proc.family), ("gfx1100", AmdGpuFamily::Gfx11));
+    assert!(proc.has(AmdGpuProc::INIT16_BUG | AmdGpuProc::PACKED_TID));
+    verify_module(&m).unwrap();
+
+    let text = m.to_string();
+    assert!(text.contains("target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx1100, co=5\n"), "{text}");
+    assert_eq!(parse_module(&text).unwrap().to_string(), text);
+    assert_eq!(decode_bitcode(&encode_bitcode(&m)).unwrap().target, m.target);
+
+    // Non-default wave size and features print, and survive text and bitcode.
+    let m = parse_module(
+        "module @k\ntarget arch=amdgpu, os=amdhsa, abi=none, gpu=gfx1101, co=6, wave=64, features=\"+cumode\"\n",
+    )
+    .unwrap();
+    assert_eq!(m.target.wave_size(), 64);
+    let text = m.to_string();
+    assert!(text.contains("gpu=gfx1101, co=6, wave=64, features=\"+cumode\""), "{text}");
+    assert_eq!(parse_module(&text).unwrap().target, m.target);
+    assert_eq!(decode_bitcode(&encode_bitcode(&m)).unwrap().target, m.target);
+
+    // CDNA is wave64 without saying so, and never prints `wave=`.
+    let m = parse_module("module @k\ntarget arch=amdgpu, os=amdhsa, abi=none, gpu=gfx942, features=\"-xnack,+sramecc\"\n").unwrap();
+    assert_eq!((m.target.wave_size(), m.target.os_version.0), (64, 5));
+    let text = m.to_string();
+    assert!(text.contains("gpu=gfx942, co=5, features=\"-xnack,+sramecc\"\n"), "{text}");
+    assert_eq!(parse_module(&text).unwrap().target, m.target);
+
+    // Generic targets default to, and need, code object v6.
+    let m = parse_module("module @k\ntarget arch=amdgpu, os=amdhsa, abi=none, gpu=gfx11-generic\n").unwrap();
+    assert_eq!((m.target.gpu, m.target.os_version.0), (0x54, 6));
+
+    for bad in [
+        "target arch=amdgpu, os=amdhsa, abi=none",
+        "target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx9999",
+        "target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx11-generic, co=5",
+        "target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx942, wave=32",
+        "target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx1100, co=4",
+        "target arch=amdgpu, os=linux, abi=none, gpu=gfx1100",
+        "target arch=amdgpu, os=amdhsa, abi=none, gpu=gfx1100, features=\"+avx2\"",
+    ] {
+        assert!(parse_module(&format!("module @k\n{bad}\n")).is_err(), "{bad}");
+    }
+
+    let feat = |t: &Target| t.features;
+    for (triple, mach, co, wave, features) in [
+        ("amdgpu-gfx1100", 0x41, 5, 32, 0),
+        ("amdgpu-gfx1100-wave64", 0x41, 5, 64, AmdGpuFeatures::WAVE64),
+        ("amdgpu-gfx1100-co6", 0x41, 6, 32, 0),
+        ("amdgpu-gfx11-generic", 0x54, 6, 32, 0),
+        ("amdgpu-gfx1200", 0x48, 5, 32, 0),
+        ("amdgcn-amd-amdhsa--gfx1100", 0x41, 5, 32, 0),
+        ("amdgcn-amd-amdhsa-unknown-gfx942", 0x4c, 5, 64, AmdGpuFeatures::WAVE64),
+        (
+            "amdgcn-amd-amdhsa--gfx90a:sramecc+:xnack-",
+            0x3f,
+            5,
+            64,
+            AmdGpuFeatures::WAVE64 | AmdGpuFeatures::SRAMECC_ON | AmdGpuFeatures::XNACK_OFF,
+        ),
+        ("amdgpu-gfx942:xnack+-co6", 0x4c, 6, 64, AmdGpuFeatures::WAVE64 | AmdGpuFeatures::XNACK_ON),
+    ] {
+        let t = parse_amdgpu_triple(triple).unwrap_or_else(|| panic!("{triple}"));
+        assert_eq!((t.gpu, t.os_version.0, t.wave_size(), feat(&t)), (mach, co, wave, features), "{triple}");
+        assert_eq!(t.obj_format, ObjFormat::Hsaco);
+    }
+    for bad in ["amdgpu", "amdgpu-gfx9999", "amdgpu-gfx11-generic-co5", "amdgpu-gfx942-wave32", "amdgpu-gfx1100:xnack", "amdgpu-gfx1100-banana"] {
+        assert!(parse_amdgpu_triple(bad).is_none(), "{bad}");
+    }
+    let m = parse_module("module @k\ntarget amdgpu-gfx1100\n").unwrap();
+    assert_eq!(m.target, Target::amdgpu(AmdGpuProc::from_name("gfx1100").unwrap(), 0, 5));
+}
+
+#[test]
+fn amdgpu_processor_table_is_consistent() {
+    for (i, p) in AMDGPU_PROCS.iter().enumerate() {
+        for q in &AMDGPU_PROCS[i + 1..] {
+            assert!(p.name != q.name && p.mach != q.mach, "{} / {}", p.name, q.name);
+        }
+        assert_eq!(AmdGpuProc::from_mach(u16::from(p.mach)), Some(*p));
+        assert_eq!(p.is_generic(), p.name.ends_with("-generic"), "{}", p.name);
+        if p.family.wave64_only() {
+            assert!(!p.has(AmdGpuProc::INIT16_BUG), "{}", p.name);
+        }
+    }
+}

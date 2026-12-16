@@ -21,6 +21,7 @@ pub use obsidian_ar as ar;
 pub use obsidian_codegen_aarch64 as codegen_aarch64;
 pub use obsidian_codegen_air as codegen_air;
 pub use obsidian_codegen_nvptx as codegen_nvptx;
+pub use obsidian_codegen_amdgpu as codegen_amdgpu;
 pub use obsidian_codegen_m68k as codegen_m68k;
 pub use obsidian_codegen_systemz as codegen_systemz;
 pub use obsidian_codegen_x86 as codegen_x86;
@@ -34,6 +35,7 @@ pub use obsidian_ld as ld;
 pub use obsidian_llvm_bc as llvm_bc;
 pub use obsidian_macho as macho;
 pub use obsidian_metallib as metallib;
+pub use obsidian_hsaco as hsaco;
 pub use obsidian_obj as obj;
 pub use obsidian_opt as opt;
 pub use obsidian_regalloc as regalloc;
@@ -44,6 +46,7 @@ pub use obsidian_wasm_bin as wasm_bin;
 /// Hardware 1:1 Silicon ISA specifications.
 pub mod isa {
     pub use obsidian_isa_aarch64 as aarch64;
+    pub use obsidian_isa_amdgpu as amdgpu;
     pub use obsidian_isa_m68k as m68k;
     pub use obsidian_isa_systemz as systemz;
     pub use obsidian_isa_x86 as x86;
@@ -53,8 +56,8 @@ pub mod isa {
 /// Automatically attaches DWARF `.debug_line` bytes when the module carries [`ir::SourceLoc`] metadata.
 ///
 /// # Panics
-/// On GPU targets, which produce no object files: use [`compile_module_to_metallib`] or
-/// [`compile_module_to_ptx`].
+/// On GPU targets, which produce no object files: use [`compile_module_to_metallib`],
+/// [`compile_module_to_ptx`] or [`compile_module_to_hsaco`].
 pub fn compile_module_to_artifact(module: &ir::Module) -> obj::Artifact {
     // The CPU backends have no half floats: do them in software.
     let softened;
@@ -68,7 +71,7 @@ pub fn compile_module_to_artifact(module: &ir::Module) -> obj::Artifact {
     };
     let mut art = match module.target.arch {
         a if a.is_gpu() => panic!(
-            "{} is a GPU target: compile it with compile_module_to_metallib (air64) or compile_module_to_ptx (nvptx64)",
+            "{} is a GPU target: compile it with compile_module_to_metallib (air64), compile_module_to_ptx (nvptx64) or compile_module_to_hsaco (amdgpu)",
             a.as_str()
         ),
         ir::Arch::X86_64 => codegen_x86::compile_module(module),
@@ -179,6 +182,26 @@ pub fn compile_module_to_ptx_opt(
 ) -> Result<alloc::string::String, codegen_nvptx::PtxError> {
     opt::optimize_module(module, level);
     compile_module_to_ptx(module, options)
+}
+
+/// Compiles an `amdgpu` [`ir::Module`]'s kernels to a code object (AMD GPUs) for the processor
+/// in `module.target.gpu`. Its `bytes` are the `.hsaco` file that `hipModuleLoadData` loads,
+/// its `asm` is the same code in LLVM's syntax.
+pub fn compile_module_to_hsaco(
+    module: &ir::Module,
+    options: &codegen_amdgpu::AmdgpuOptions,
+) -> Result<codegen_amdgpu::CodeObject, codegen_amdgpu::AmdgpuError> {
+    codegen_amdgpu::compile(module, options)
+}
+
+/// Optimizes an `amdgpu` [`ir::Module`] in place at `level`, then compiles it to a code object.
+pub fn compile_module_to_hsaco_opt(
+    module: &mut ir::Module,
+    level: opt::OptLevel,
+    options: &codegen_amdgpu::AmdgpuOptions,
+) -> Result<codegen_amdgpu::CodeObject, codegen_amdgpu::AmdgpuError> {
+    opt::optimize_module(module, level);
+    compile_module_to_hsaco(module, options)
 }
 
 #[cfg(test)]

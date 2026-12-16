@@ -231,20 +231,17 @@ pub(crate) fn try_fold_const_with(
         Opcode::Shl => {
             let a = get_const(Value(node.args[0]))?;
             let b = rhs_const_with(node, &mut get_const)? as u32;
-            let w = bit_width(node.ty).max(32);
-            Some(mask_for_ty(node.ty, a.wrapping_shl(b % w)))
+            Some(mask_for_ty(node.ty, a.wrapping_shl(b % bit_width(node.ty))))
         }
         Opcode::ShrU => {
             let a = mask_for_ty(node.ty, get_const(Value(node.args[0]))?);
             let b = rhs_const_with(node, &mut get_const)? as u32;
-            let w = bit_width(node.ty).max(32);
-            Some(mask_for_ty(node.ty, a.wrapping_shr(b % w)))
+            Some(mask_for_ty(node.ty, a.wrapping_shr(b % bit_width(node.ty))))
         }
         Opcode::ShrS => {
             let a = sign_ext_for_ty(node.ty, get_const(Value(node.args[0]))?);
             let b = rhs_const_with(node, &mut get_const)? as u32;
-            let w = bit_width(node.ty).max(32);
-            Some(mask_for_ty(node.ty, a.wrapping_shr(b % w) as u64))
+            Some(mask_for_ty(node.ty, a.wrapping_shr(b % bit_width(node.ty)) as u64))
         }
         Opcode::Neg => {
             let a = get_const(Value(node.args[0]))?;

@@ -213,7 +213,6 @@ impl Fx<'_, '_> {
             }
             O::FMath => {
                 let op = MathOp::from_raw(node.subop).ok_or_else(|| self.err("bad MathOp"))?;
-                let fast = node.subop & MathOp::FAST != 0 || self.cx.opts.fast_math;
                 let x = self.val(a0)?;
                 let x = self.half_to_f32(x, t);
                 let y = if op.arity() == 2 {
@@ -222,7 +221,8 @@ impl Fx<'_, '_> {
                 } else {
                     None
                 };
-                let s = if fast { self.fast_math(op, x, y) } else { self.precise_math(op, x, y) };
+                // (The precise form was expanded before lowering.)
+                let s = self.fast_math(op, x, y);
                 let h = self.f32_to_half(s, t);
                 self.def(v, h);
             }

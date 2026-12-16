@@ -143,11 +143,6 @@ pub fn fty(t: Type) -> &'static str {
     if t == Type::F64 { "f64" } else { "f32" }
 }
 
-/// An `f64` immediate.
-pub fn d(x: f64) -> String {
-    format!("0d{:016X}", x.to_bits())
-}
-
 /// An `f32` immediate.
 pub fn f(x: f32) -> String {
     format!("0f{:08X}", x.to_bits())

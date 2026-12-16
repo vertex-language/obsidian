@@ -1,5 +1,9 @@
 //! Target architecture, OS, ABI, endianness, object format, and subtarget features (`ir::Target`).
 
+pub mod amdgpu;
+
+pub use amdgpu::{AmdGpuFamily, AmdGpuFeatures, AmdGpuProc, AMDGPU_PROCS};
+
 /// All hardware target families in the Obsidian compiler suite.
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -145,6 +149,8 @@ pub enum Os {
     Cuda    = 8,
     /// Apple visionOS (`xros`).
     VisionOs = 9,
+    /// AMD's HSA runtime (ROCm, HIP) for `amdgpu`.
+    AmdHsa = 10,
 }
 
 impl Os {
@@ -160,6 +166,7 @@ impl Os {
             Self::Wasi    => "wasi",
             Self::Cuda    => "cuda",
             Self::VisionOs => "visionos",
+            Self::AmdHsa => "amdhsa",
         }
     }
 }
@@ -204,6 +211,8 @@ pub enum ObjFormat {
     MetalLib = 5,
     /// NVIDIA PTX assembly text (`.ptx`), which the CUDA driver compiles at load.
     Ptx = 6,
+    /// AMD HSA code object (`.hsaco`): machine code in an ELF shared object.
+    Hsaco = 7,
 }
 
 impl ObjFormat {
@@ -216,6 +225,7 @@ impl ObjFormat {
             Self::Raw   => "raw",
             Self::MetalLib => "metallib",
             Self::Ptx => "ptx",
+            Self::Hsaco => "hsaco",
         }
     }
 }
@@ -257,8 +267,10 @@ pub struct Target {
     ///
     /// For `air64` it picks the AIR version, the triple and the `.metallib` file version. For
     /// `nvptx64` it is the highest PTX ISA version the output may use (`ptx=8.0` is `(8, 0)`).
+    /// For `amdgpu` the first number is the code object version (`co=5` is `(5, 0)`).
     pub os_version: (u8, u8),
-    /// The GPU model, or 0: for `nvptx64` the SM number (`75` for `sm_75`).
+    /// The GPU model, or 0: for `nvptx64` the SM number (`75` for `sm_75`); for `amdgpu` the
+    /// processor's `EF_AMDGPU_MACH_*` value (`0x41` for `gfx1100`, see [`AmdGpuProc`]).
     pub gpu: u16,
 }
 
@@ -380,6 +392,29 @@ impl Target {
         Self::new(Arch::NvPtx64, Os::Cuda, Abi::None, ObjFormat::Ptx).with_gpu(sm).with_os_version(ptx.0, ptx.1)
     }
 
+    /// `target arch=amdgpu, os=amdhsa, gpu=PROC, co=CO` (AMD GPU, `.hsaco`). GCN and CDNA
+    /// processors always get [`AmdGpuFeatures::WAVE64`]; RDNA ones get it only from `features`.
+    #[inline]
+    pub const fn amdgpu(proc: AmdGpuProc, features: u64, co: u8) -> Self {
+        let features = if proc.family.wave64_only() { features | AmdGpuFeatures::WAVE64 } else { features };
+        Self::new(Arch::AmdGpu, Os::AmdHsa, Abi::None, ObjFormat::Hsaco)
+            .with_gpu(proc.mach as u16)
+            .with_features(features)
+            .with_os_version(co, 0)
+    }
+
+    /// The AMD processor named by `gpu`, for `amdgpu` targets.
+    #[inline]
+    pub fn amdgpu_proc(self) -> Option<AmdGpuProc> {
+        if self.arch == Arch::AmdGpu { AmdGpuProc::from_mach(self.gpu) } else { None }
+    }
+
+    /// The hardware wave (subgroup) size: 32 or 64 on `amdgpu`, 32 on the other GPU targets.
+    #[inline]
+    pub const fn wave_size(self) -> u32 {
+        if matches!(self.arch, Arch::AmdGpu) && self.features & AmdGpuFeatures::WAVE64 != 0 { 64 } else { 32 }
+    }
+
     /// Returns a copy of `self` with the GPU model set (`75` for `sm_75`).
     #[inline]
     pub const fn with_gpu(mut self, gpu: u16) -> Self {
@@ -441,6 +476,12 @@ impl Target {
             } else {
                 (true, tok)
             };
+            if self.arch == Arch::AmdGpu {
+                if !AmdGpuFeatures::apply(&mut self.features, name, enable) {
+                    return false;
+                }
+                continue;
+            }
             let bit = match self.arch {
                 Arch::X86_64 | Arch::X86_32 => X86Features::from_name(name),
                 Arch::AArch64 => AArch64Features::from_name(name),

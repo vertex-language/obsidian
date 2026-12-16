@@ -1,14 +1,15 @@
-//! GPU targets: the same kernels lowered to Metal (AIR, in a `.metallib`)
-//! and CUDA (PTX), before and after optimization.
+//! GPU targets: the same kernels lowered to Metal (AIR, in a `.metallib`),
+//! CUDA (PTX) and HIP (AMD GPUs, in a `.hsaco`), before and after optimization.
 //!
 //! Lowering and the containers are checked on every machine. Each further
 //! step runs when its tool is here:
 //! - `xcrun metal-opt` verifies the AIR bitcode;
 //! - `swiftc` and a Metal device run the kernels (`run_metal.swift`);
-//! - `ptxas` (set `PTXAS` if it's not on `PATH`) assembles the PTX.
+//! - `ptxas` (set `PTXAS` if it's not on `PATH`) assembles the PTX;
+//! - `llvm-mc` and `llvm-objdump` (in `OBSIDIAN_LLVM_BIN`) read the AMD code.
 //!
 //! The backends' own crates test each operation in detail; this checks the
-//! whole path from one module to both GPU families.
+//! whole path from one module to every GPU family.
 
 mod common;
 
@@ -16,7 +17,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
 
-use obsidian::{codegen_air, codegen_nvptx, ir, metallib, opt};
+use obsidian::{codegen_air, codegen_amdgpu, codegen_nvptx, ir, metallib, opt};
 
 const AIR_TARGET: &str = "target air64-macos14";
 const PTX_TARGET: &str = "target arch=nvptx64, os=cuda, abi=none, gpu=sm_75";
@@ -221,4 +222,68 @@ fn cuda_compute_kernel() {
 fn cuda_rejects_graphics_stages() {
     let m = module(PTX_TARGET, RENDER, opt::OptLevel::None);
     assert!(codegen_nvptx::compile_ptx(&m, &codegen_nvptx::PtxOptions::default()).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// HIP
+// ---------------------------------------------------------------------------
+
+fn amd_module(proc: &str, body: &str) -> ir::Module {
+    module(&format!("target amdgpu-{proc}"), body, opt::OptLevel::None)
+}
+
+/// LLVM's `tool` on `file`, where it's installed.
+fn llvm(tool: &str, args: &[&str], file: &std::path::Path) -> Option<String> {
+    let bin = std::env::var_os("OBSIDIAN_LLVM_BIN")?;
+    let out = Command::new(PathBuf::from(bin).join(tool)).args(args).arg(file).output().unwrap();
+    assert!(out.status.success(), "{tool} failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    Some(String::from_utf8(out.stdout).unwrap())
+}
+
+/// `llvm-mc` assembles the listing, and `llvm-objdump` finds the kernel in the code object.
+fn llvm_check(obj: &codegen_amdgpu::CodeObject) {
+    let dir = common::scratch_dir("hsaco");
+    let (asm, file) = (dir.join("k.s"), dir.join("k.hsaco"));
+    std::fs::write(&asm, &obj.asm).unwrap();
+    std::fs::write(&file, &obj.bytes).unwrap();
+    let mcpu = format!("-mcpu={}", obj.proc);
+    llvm("llvm-mc", &["-triple=amdgcn-amd-amdhsa", &mcpu, "-filetype=null"], &asm);
+    if let Some(dump) = llvm("llvm-objdump", &["-d", &format!("-{mcpu}")], &file) {
+        assert!(dump.contains("<saxpy>:") && dump.contains("s_endpgm"), "{dump}");
+        assert!(!dump.contains("<unknown>"), "{dump}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hip_compute_kernel() {
+    for proc in ["gfx1100", "gfx1201", "gfx11-generic", "gfx12-generic"] {
+        for level in [opt::OptLevel::None, opt::OptLevel::Aggressive] {
+            let mut m = amd_module(proc, SAXPY);
+            let obj = obsidian::compile_module_to_hsaco_opt(&mut m, level, &codegen_amdgpu::AmdgpuOptions::default())
+                .unwrap_or_else(|e| panic!("{proc} {level:?}: {e}"));
+            assert_eq!(&obj.bytes[..4], b"\x7fELF", "{proc} {level:?}");
+            assert_eq!(u16::from_le_bytes([obj.bytes[18], obj.bytes[19]]), 224, "EM_AMDGPU");
+            assert_eq!(obj.proc, proc);
+            // The host finds a kernel by its name and its descriptor's.
+            assert!(obj.bytes.windows(10).any(|w| w == b"\0saxpy.kd\0"), "{proc} {level:?}");
+            let [k] = &obj.kernels[..] else { panic!("{:?}", obj.kernels) };
+            assert_eq!((k.name.as_str(), k.params.len()), ("saxpy", 4));
+            for want in ["saxpy:", "v_fma_f32", "global_store_b32", "s_endpgm"] {
+                assert!(obj.asm.contains(want), "{proc} {level:?}: `{want}` missing:\n{}", obj.asm);
+            }
+            llvm_check(&obj);
+        }
+    }
+}
+
+/// What the backend has no code for it refuses, by name: graphics stages, other families,
+/// 64-wide waves. So it does a module for another target.
+#[test]
+fn hip_rejects_what_it_cannot_compile() {
+    let error = |m: &ir::Module| obsidian::compile_module_to_hsaco(m, &codegen_amdgpu::AmdgpuOptions::default()).unwrap_err().to_string();
+    assert!(obsidian::compile_module_to_hsaco(&amd_module("gfx1100", RENDER), &codegen_amdgpu::AmdgpuOptions::default()).is_err());
+    assert!(error(&amd_module("gfx942", SAXPY)).contains("gfx942"));
+    assert!(error(&amd_module("gfx1100-wave64", SAXPY)).contains("wave64"));
+    assert!(error(&module(PTX_TARGET, SAXPY, opt::OptLevel::None)).contains("not amdgpu"));
 }

@@ -1,0 +1,9 @@
+[package]
+name = "obsidian-isa-amdgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AMD GPU (GCN / RDNA / CDNA) silicon ISA: operands, opcode tables per family, stateless instruction encoding, and an LLVM-syntax printer and parser."
+readme = "README.md"
+
+[dependencies]

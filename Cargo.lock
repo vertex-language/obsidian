@@ -10,6 +10,7 @@ dependencies = [
  "obsidian-ar",
  "obsidian-codegen-aarch64",
  "obsidian-codegen-air",
+ "obsidian-codegen-amdgpu",
  "obsidian-codegen-m68k",
  "obsidian-codegen-nvptx",
  "obsidian-codegen-systemz",
@@ -17,8 +18,10 @@ dependencies = [
  "obsidian-coff",
  "obsidian-dwarf",
  "obsidian-elf",
+ "obsidian-hsaco",
  "obsidian-ir",
  "obsidian-isa-aarch64",
+ "obsidian-isa-amdgpu",
  "obsidian-isa-m68k",
  "obsidian-isa-systemz",
  "obsidian-isa-x86",
@@ -79,6 +82,17 @@ dependencies = [
  "obsidian-ir",
  "obsidian-llvm-bc",
  "obsidian-metallib",
+ "obsidian-opt",
+]
+
+[[package]]
+name = "obsidian-codegen-amdgpu"
+version = "0.1.0"
+dependencies = [
+ "obsidian-gpu",
+ "obsidian-hsaco",
+ "obsidian-ir",
+ "obsidian-isa-amdgpu",
  "obsidian-opt",
 ]
 
@@ -159,6 +173,15 @@ name = "obsidian-gpu"
 version = "0.1.0"
 dependencies = [
  "obsidian-ir",
+ "obsidian-opt",
+]
+
+[[package]]
+name = "obsidian-hsaco"
+version = "0.1.0"
+dependencies = [
+ "obsidian-ir",
+ "obsidian-isa-amdgpu",
 ]
 
 [[package]]
@@ -167,6 +190,10 @@ version = "0.1.0"
 
 [[package]]
 name = "obsidian-isa-aarch64"
+version = "0.1.0"
+
+[[package]]
+name = "obsidian-isa-amdgpu"
 version = "0.1.0"
 
 [[package]]

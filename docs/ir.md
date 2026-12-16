@@ -117,9 +117,10 @@ target_triple ::= "x86_64-linux" | "x86_64-unknown-linux-gnu"
                 | "m68k-bare" | "m68k-none" | "m68k-unknown-none-elf"
                 | "riscv64-linux" | "riscv64gc-unknown-linux-gnu"
                 | "wasm32-wasi" | "wasm32-wasip1"
-                | nvptx64_triple | air64_triple ;
+                | nvptx64_triple | air64_triple | amdgpu_triple ;
 target_kv     ::= "arch" "=" arch_name | "os" "=" ident | "abi" "=" ident
-                | "tls" "=" "emulated" | "gpu" "=" "sm_" uint
+                | "tls" "=" "emulated" | "gpu" "=" ( "sm_" uint | gfx_name )
+                | "co" "=" ( "5" | "6" ) | "wave" "=" ( "32" | "64" )      (* amdgpu *)
                 | ("os_version" | "ptx") "=" uint "." uint ;
 arch_name     ::= any `Arch::as_str` name (`x86_64`, `x86`, `aarch64`, `systemz`, `m68k`, `riscv64`, `wasm32`, …)
                 | "x86_32" | "arm64" | "s390x" ;            (* aliases *)

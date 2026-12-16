@@ -1,0 +1,1302 @@
+
+global @lds: [32 x i8], align=4, space(group)
+
+export kernel fn @rmw_d_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %m, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_d_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_d_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.relaxed %m, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_d_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.relaxed %m
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_d_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.relaxed %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_d_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %m, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_d_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_d_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acquire %m, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_d_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.acquire %m
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_d_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %m, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_d_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_d_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.release %m, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_d_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.release %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_d_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %m, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_d_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_d_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acqrel %m, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_d_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %m, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_d_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_d_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.seqcst %m, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_d_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.seqcst %m
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_d_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.seqcst %m, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_g_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %l, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_g_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_g_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.relaxed %l, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_g_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.relaxed %l
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_g_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.relaxed %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_g_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %l, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_g_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_g_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acquire %l, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_g_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.acquire %l
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_g_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %l, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_g_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_g_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.release %l, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_g_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.release %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_g_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %l, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_g_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_g_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acqrel %l, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_g_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %l, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_g_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_g_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.seqcst %l, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_g_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.seqcst %l
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_g_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.seqcst %l, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_f_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %f, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_f_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.relaxed %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_f_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.relaxed %f, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_f_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.relaxed %f
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_f_relaxed(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.relaxed %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_f_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %f, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_f_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acquire %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_f_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acquire %f, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_f_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.acquire %f
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_f_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %f, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_f_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.release %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_f_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.release %f, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_f_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.release %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_f_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %f, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_f_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.acqrel %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_f_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.acqrel %f, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmw_f_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %f, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @rmwn_f_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.rmw.add.seqcst %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @cas_f_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r, %ok = i32.atomic.cas.seqcst %f, %c, %v
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @load_f_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    %r = i32.atomic.load.seqcst %f
+    i32.store %b, %r, offset=20
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @store_f_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %k = i32.const 77
+    %cc = i32.cmp.eq %c, %k
+    %g2 = ptr.sym @lds
+    %l2 = ptr.add %g2, %four
+    %f = ptr.select %cc, %m, %l2
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    i32.atomic.store.seqcst %f, %v
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @fence_acquire(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    mem.fence.acquire
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @fence_release(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    mem.fence.release
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @fence_acqrel(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    mem.fence.acqrel
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @fence_seqcst(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    mem.fence.seqcst
+    i32.store %b, %x, offset=40
+    ret
+}
+
+export kernel fn @barrier_dg(%a: ptr(device, i32), %b: ptr(device, i32), %m: ptr(device, i32), %v: i32, %c: i32) {
+entry:
+    %i = gpu.thread_id.x
+    %four = i64.const 4
+    %g = ptr.sym @lds
+    %l = ptr.add %g, %four
+    %z = i64.ext.u %i
+    %zz = i64.mul %z, %four
+    %pa = ptr.add %a, %zz
+    %x = i32.load %pa
+    i32.store %b, %v
+    i32.store %g, %v
+    gpu.barrier device, group
+    i32.store %b, %x, offset=40
+    ret
+}

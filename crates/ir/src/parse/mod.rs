@@ -4,7 +4,7 @@ mod header;
 mod inst;
 mod target;
 
-pub use self::target::{parse_air_triple, parse_nvptx_triple, DEFAULT_SM};
+pub use self::target::{parse_air_triple, parse_amdgpu_triple, parse_nvptx_triple, DEFAULT_SM};
 
 use alloc::collections::BTreeMap;
 use alloc::format;

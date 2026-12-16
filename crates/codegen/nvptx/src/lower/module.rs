@@ -31,9 +31,6 @@ pub struct Ctx<'a> {
     used_names: BTreeMap<String, ()>,
     pub ptx: (u8, u8),
     pub dyn_smem: bool,
-    /// The 2/π table for reducing huge `sin`/`cos`/`tan` arguments is used.
-    pub need_two_over_pi: bool,
-    pub need_two_over_pi64: bool,
 }
 
 impl Ctx<'_> {
@@ -78,12 +75,8 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
         used_names: BTreeMap::new(),
         ptx: sm_min_ptx(sm),
         dyn_smem: false,
-        need_two_over_pi: false,
-        need_two_over_pi64: false,
     };
     cx.used_names.insert(String::from(DYN_SMEM), ());
-    cx.used_names.insert(String::from(crate::math::TWO_OVER_PI_SYM), ());
-    cx.used_names.insert(String::from(crate::math::TWO_OVER_PI64_SYM), ());
     let funcs = cx.reach.funcs.clone();
     // Kernels keep their names: the host looks them up by name.
     for &fi in &funcs {
@@ -142,16 +135,7 @@ pub fn lower(m: &ir::Module, sm: u16, opts: &PtxOptions) -> Result<(String, (u8,
     for (sym, name) in &data {
         out.push_str(&data_decl(&cx, *sym, name)?);
     }
-    if cx.need_two_over_pi {
-        let words: Vec<String> = crate::math::TWO_OVER_PI.iter().map(|w| format!("{w:#010X}")).collect();
-        let _ = writeln!(out, ".global .align 4 .u32 {}[8] = {{{}}};", crate::math::TWO_OVER_PI_SYM, words.join(", "));
-    }
-    if cx.need_two_over_pi64 {
-        let words: Vec<String> =
-            core::iter::once(0).chain(crate::math::TWO_OVER_PI64).map(|w| format!("{w:#018X}")).collect();
-        let _ = writeln!(out, ".global .align 8 .u64 {}[{}] = {{{}}};", crate::math::TWO_OVER_PI64_SYM, words.len(), words.join(", "));
-    }
-    if !data.is_empty() || cx.need_two_over_pi || cx.need_two_over_pi64 {
+    if !data.is_empty() {
         out.push('\n');
     }
     // Module-level PTX (`global_asm`), verbatim, before the functions that may use it.
@@ -254,6 +238,15 @@ fn data_decl(cx: &Ctx<'_>, sym: usize, name: &str) -> Result<String, PtxError> {
         return Ok(format!(".global .align {} .u64 {name}[{}] = {{{}}};\n", align.max(8), words.len(), words.join(", ")));
     }
     let align = align.max(1);
+    // The tables of 2/π, in their own words.
+    if matches!(m.symbols[sym].1, SymKind::Const(_)) && sym_name.starts_with(obsidian_gpu::math::TWO_OVER_PI_SYM) {
+        let words: Vec<String> = match align {
+            4 => bytes.chunks_exact(4).map(|w| format!("{:#010X}", u32::from_le_bytes(w.try_into().unwrap()))).collect(),
+            _ => bytes.chunks_exact(8).map(|w| format!("{:#018X}", u64::from_le_bytes(w.try_into().unwrap()))).collect(),
+        };
+        let bits = align * 8;
+        return Ok(format!(".global .align {align} .u{bits} {name}[{}] = {{{}}};\n", words.len(), words.join(", ")));
+    }
     let n = bytes.len().max(1);
     let mut s = String::new();
     if space == MemSpace::Group {

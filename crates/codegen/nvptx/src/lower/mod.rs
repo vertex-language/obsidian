@@ -23,7 +23,7 @@ use crate::PtxError;
 
 use self::module::DYN_SMEM;
 pub use self::module::{lower, Ctx};
-pub use self::regs::{bits, bty, d, f, fty, is_half, is_vec, rc_of, sty, uty, Rc, Reg};
+pub use self::regs::{bits, bty, f, fty, is_half, is_vec, rc_of, sty, uty, Rc, Reg};
 
 // ---- one function -----------------------------------------------------------------------
 
@@ -113,6 +113,11 @@ impl<'c, 'a> Fx<'c, 'a> {
 
     pub fn err(&self, msg: impl Into<String>) -> PtxError {
         PtxError::in_func(&self.func.name, msg)
+    }
+
+    /// Whether this function's own arithmetic may be approximate.
+    pub fn fast(&self) -> bool {
+        self.cx.opts.fast_math && !obsidian_gpu::math::is_math_function(self.func)
     }
 
     pub fn reg(&mut self, c: Rc) -> Reg {

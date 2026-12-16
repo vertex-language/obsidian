@@ -102,7 +102,7 @@ done:
             // precise log / pow / sin run in f64
             "cvt.f64.f32 %rd",
             "div.rn.f64",
-            "ld.global.nc.u32",
+            "ld.global.nc.b32",
             ".global .align 4 .u32 __obs_two_over_pi[8] = {0xA2F9836E,",
         ],
     );

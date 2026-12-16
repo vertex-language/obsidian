@@ -9,39 +9,40 @@ use obsidian_ir::{
 
 use super::remap_non_terminator_node;
 
+/// Splices `callee` in at the end of block `call_bb_idx`, whose instructions after the call are
+/// `tail_insts`. Returns the values that replace the call's results, one per type in
+/// `call_ret_tys` (the parameters of the continuation block).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn inline_multi_block_callee(
     caller: &mut Function,
     call_bb_idx: usize,
     callee: &Function,
     call_args: &[Value],
-    call_ret_ty: Type,
+    call_ret_tys: &[Type],
     tail_insts: Vec<Value>,
     hoisted_slots: &mut Vec<Value>,
     cont_counter: usize,
-) -> Option<Value> {
+) -> Vec<Value> {
     // 1. Create the continuation block holding everything after the call site:
     let cont_bb = Block(caller.blocks.len() as u32);
     let cont_name = format!("{}_inl_cont_{}", caller.blocks[call_bb_idx].name, cont_counter);
-    let mut cont_params = Vec::new();
-    let cont_ret_param = if call_ret_ty != Type::Void && !callee.return_types.is_empty() {
-        let p_val = Value(caller.insts.len() as u32);
+    let mut cont_params = Vec::with_capacity(call_ret_tys.len());
+    for (i, &ty) in call_ret_tys.iter().enumerate() {
+        cont_params.push(Value(caller.insts.len() as u32));
         caller.insts.push(InstNode {
             op: Opcode::BlockParam,
-            ty: call_ret_ty,
+            ty,
             subop: 0,
             flags: 0,
             use_count: 0,
-            aux16: 0,
-            args: [cont_bb.0, 0],
+            aux16: i as i16,
+            args: [cont_bb.0, i as u32],
         });
         if !caller.locs.is_empty() {
             caller.locs.push(SourceLoc::NONE);
         }
-        cont_params.push(p_val);
-        Some(p_val)
-    } else {
-        None
-    };
+    }
+    let cont_rets = cont_params.clone();
     caller.blocks.push(BlockData {
         name: cont_name,
         params: cont_params,
@@ -49,16 +50,19 @@ pub(super) fn inline_multi_block_callee(
         unroll_hint: 0,
     });
 
-    // 2. Map callee blocks to caller blocks (`callee bb0 -> call_bb_idx`; `bb1.. -> fresh blocks`):
+    // 2. Map callee blocks to caller blocks (`callee bb0 -> call_bb_idx`; `bb1.. -> fresh blocks`).
+    //    An entry block the callee branches back to needs a block of its own, with parameters:
     let mut val_map: Vec<Value> = vec![Value::NONE; callee.insts.len()];
-    for (&param_val, &arg_val) in callee.blocks[0].params.iter().zip(call_args.iter()) {
-        val_map[param_val.index()] = arg_val;
+    let entry_is_target = branches_to_entry(callee);
+    let mut bb_map: Vec<Block> = Vec::with_capacity(callee.blocks.len());
+    if !entry_is_target {
+        for (&param_val, &arg_val) in callee.blocks[0].params.iter().zip(call_args.iter()) {
+            val_map[param_val.index()] = arg_val;
+        }
+        bb_map.push(Block(call_bb_idx as u32));
     }
 
-    let mut bb_map: Vec<Block> = Vec::with_capacity(callee.blocks.len());
-    bb_map.push(Block(call_bb_idx as u32));
-
-    for cb in 1..callee.blocks.len() {
+    for cb in bb_map.len()..callee.blocks.len() {
         let new_bb = Block(caller.blocks.len() as u32);
         let c_block = &callee.blocks[cb];
         let mut new_params = Vec::with_capacity(c_block.params.len());
@@ -88,6 +92,24 @@ pub(super) fn inline_multi_block_callee(
         });
         bb_map.push(new_bb);
     }
+    if entry_is_target {
+        let list_idx = caller.value_lists.len() as u32;
+        caller.value_lists.push(call_args.to_vec());
+        let br = Value(caller.insts.len() as u32);
+        caller.insts.push(InstNode {
+            op: Opcode::Br,
+            ty: Type::Void,
+            subop: 0,
+            flags: 0,
+            use_count: 0,
+            aux16: 0,
+            args: [bb_map[0].0, list_idx],
+        });
+        if !caller.locs.is_empty() {
+            caller.locs.push(SourceLoc::NONE);
+        }
+        caller.blocks[call_bb_idx].insts.push(br);
+    }
 
     // 3. Pass 1: Pre-allocate Value IDs in `caller.insts` for every live callee instruction
     //    so forward/cross-block SSA references resolve in Pass 2 regardless of block order:
@@ -106,14 +128,14 @@ pub(super) fn inline_multi_block_callee(
             }
             val_map[c_val.index()] = new_val;
 
-            if c_node.has_second_result() {
+            for c_proj in callee.extra_result_values(c_val) {
                 let proj_val = Value(caller.insts.len() as u32);
                 caller.insts.push(InstNode::TOMBSTONE);
                 if !caller.locs.is_empty() {
                     let loc = callee.locs.get(c_val.index()).copied().unwrap_or(SourceLoc::NONE);
                     caller.locs.push(loc);
                 }
-                val_map[c_val.index() + 1] = proj_val;
+                val_map[c_proj.index()] = proj_val;
             }
 
             if c_node.op == Opcode::StackSlot {
@@ -144,14 +166,11 @@ pub(super) fn inline_multi_block_callee(
             match node.op {
                 Opcode::Ret => {
                     let old_ret_vals = &callee.value_lists[c_node.args[0] as usize];
-                    let br_args: Vec<Value> = if cont_ret_param.is_some() {
-                        old_ret_vals
-                            .first()
-                            .map(|&rv| vec![map_val(rv, &val_map)])
-                            .unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
+                    let br_args: Vec<Value> = old_ret_vals
+                        .iter()
+                        .take(call_ret_tys.len())
+                        .map(|&rv| map_val(rv, &val_map))
+                        .collect();
                     let list_idx = caller.value_lists.len() as u32;
                     caller.value_lists.push(br_args);
                     node = InstNode {
@@ -206,9 +225,9 @@ pub(super) fn inline_multi_block_callee(
             }
 
             caller.insts[new_val.index()] = node;
-            if c_node.has_second_result() {
-                let orig_proj = callee.insts[c_val.index() + 1];
-                caller.insts[new_val.index() + 1] = InstNode {
+            for c_proj in callee.extra_result_values(c_val) {
+                let orig_proj = callee.insts[c_proj.index()];
+                caller.insts[val_map[c_proj.index()].index()] = InstNode {
                     op: Opcode::ResultProj,
                     ty: orig_proj.ty,
                     subop: orig_proj.subop,
@@ -221,5 +240,10 @@ pub(super) fn inline_multi_block_callee(
         }
     }
 
-    cont_ret_param
+    cont_rets
+}
+
+/// Whether any branch of `f` goes back to its entry block.
+fn branches_to_entry(f: &Function) -> bool {
+    (0..f.blocks.len()).any(|b| crate::cfg::block_successors(f, b).contains(&0))
 }

@@ -287,8 +287,14 @@ impl Fx<'_, '_> {
                 let b = self.val(a1)?;
                 let r = self.defnew(v)?;
                 let ft = fty(t);
-                let fast = self.cx.opts.fast_math;
+                let fast = self.fast();
+                let one = match t {
+                    Type::F32 => 1f32.to_bits().into(),
+                    _ => 1f64.to_bits(),
+                };
+                let recip = self.func.const_bits(a0) == Some(one);
                 let s = match (node.op, fast, t) {
+                    (O::FDiv, false, _) if recip => format!("rcp.rn.{ft} {r}, {b}"),
                     (O::FDiv, true, Type::F32) => format!("div.full.f32 {r}, {a}, {b}"),
                     (O::FDiv, _, _) => format!("div.rn.{ft} {r}, {a}, {b}"),
                     (op, true, _) => {
@@ -313,7 +319,7 @@ impl Fx<'_, '_> {
             O::FSqrt => {
                 let a = self.val(a0)?;
                 let r = self.defnew(v)?;
-                if self.cx.opts.fast_math && t == Type::F32 {
+                if self.fast() && t == Type::F32 {
                     self.op(format!("sqrt.approx.f32 {r}, {a}"));
                 } else {
                     self.op(format!("sqrt.rn.{} {r}, {a}", fty(t)));

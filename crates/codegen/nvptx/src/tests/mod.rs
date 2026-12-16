@@ -201,6 +201,7 @@ pub(super) fn csv<T: ToString>(v: &[T]) -> String {
 }
 
 include!("../../../../gpu/tests_data/expect.rs");
+include!("../../../../gpu/tests_data/expect64.rs");
 
 // ---- kernels ----------------------------------------------------------------------------
 

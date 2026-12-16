@@ -1,10 +1,10 @@
-//! Target specification and GPU triple parsers (`air64-*`, `nvptx64-*`, `target arch=...`).
+//! Target specification and GPU triple parsers (`air64-*`, `nvptx64-*`, `amdgpu-*`, `target arch=...`).
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::target::{Abi, Arch, ObjFormat, Os, Target, TlsModel};
+use crate::target::{Abi, AmdGpuFeatures, AmdGpuProc, Arch, ObjFormat, Os, Target, TlsModel};
 use super::ParseError;
 
 pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseError> {
@@ -27,6 +27,8 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
             "wasm32-wasi" | "wasm32-wasip1" => Ok(Target::wasm32_wasi()),
             t if t.starts_with("nvptx64") => parse_nvptx_triple(t)
                 .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
+            t if t.starts_with("amdgpu") || t.starts_with("amdgcn") => parse_amdgpu_triple(t)
+                .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
             t if t.starts_with("air64") => parse_air_triple(t)
                 .ok_or_else(|| ParseError::new(ln, format!("unknown target triple `{trimmed}`"))),
             _ => Err(ParseError::new(
@@ -42,7 +44,10 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
     let mut feat_spec: Option<String> = None;
     let mut tls_model_override: Option<TlsModel> = None;
     let mut os_version = (0u8, 0u8);
-    let mut gpu = 0u16;
+    let mut gpu_name: Option<String> = None;
+    let mut os_set = false;
+    let mut code_object: Option<u8> = None;
+    let mut wave: Option<u32> = None;
     for part in split_target_kvs(rest) {
         let kv = part.trim();
         if let Some((k, v)) = kv.split_once('=') {
@@ -53,6 +58,7 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
                         .ok_or_else(|| ParseError::new(ln, format!("unknown arch `{v}`")))?;
                 }
                 "os" => {
+                    os_set = true;
                     os = match v {
                         "linux" => Os::Linux,
                         "macos" => Os::MacOs,
@@ -63,6 +69,7 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
                         "android" => Os::Android,
                         "wasi" => Os::Wasi,
                         "cuda" => Os::Cuda,
+                        "amdhsa" => Os::AmdHsa,
                         "none" | "bare" => Os::None,
                         _ => return Err(ParseError::new(ln, format!("unknown os `{v}`"))),
                     };
@@ -83,7 +90,22 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
                     feat_spec = Some(v.to_string());
                 }
                 "gpu" => {
-                    gpu = parse_sm(v).ok_or_else(|| ParseError::new(ln, format!("invalid gpu `{v}` (expected sm_NN)")))?;
+                    gpu_name = Some(v.to_string());
+                }
+                "co" => {
+                    code_object = Some(
+                        v.parse::<u8>()
+                            .ok()
+                            .filter(|c| matches!(c, 5 | 6))
+                            .ok_or_else(|| ParseError::new(ln, format!("invalid co `{v}` (expected 5 or 6)")))?,
+                    );
+                }
+                "wave" => {
+                    wave = Some(match v {
+                        "32" => 32,
+                        "64" => 64,
+                        _ => return Err(ParseError::new(ln, format!("invalid wave `{v}` (expected 32 or 64)"))),
+                    });
                 }
                 "os_version" | "ptx" => {
                     os_version = parse_os_version(v)
@@ -100,6 +122,39 @@ pub(super) fn parse_target_line(ln: usize, rest: &str) -> Result<Target, ParseEr
             }
         }
     }
+    if arch == Arch::AmdGpu {
+        if os_set && os != Os::AmdHsa {
+            return Err(ParseError::new(ln, format!("amdgpu needs os=amdhsa, not `{}`", os.as_str())));
+        }
+        let name = gpu_name.ok_or_else(|| ParseError::new(ln, "amdgpu needs gpu=gfxNNNN"))?;
+        let proc = AmdGpuProc::from_name(&name)
+            .ok_or_else(|| ParseError::new(ln, format!("unknown amdgpu processor `{name}`")))?;
+        let mut features = 0u64;
+        if let Some(fs) = feat_spec.as_deref() {
+            let mut t = Target::new(Arch::AmdGpu, Os::AmdHsa, Abi::None, ObjFormat::Hsaco);
+            if !t.apply_feature_flags(fs) {
+                return Err(ParseError::new(ln, format!("unknown target feature(s) `{fs}`")));
+            }
+            features = t.features;
+        }
+        match wave {
+            Some(32) if proc.family.wave64_only() => {
+                return Err(ParseError::new(ln, format!("{} runs only 64-lane waves", proc.name)));
+            }
+            Some(32) => features &= !AmdGpuFeatures::WAVE64,
+            Some(_) => features |= AmdGpuFeatures::WAVE64,
+            None => {}
+        }
+        let co = code_object.unwrap_or(proc.min_code_object());
+        if co < proc.min_code_object() {
+            return Err(ParseError::new(ln, format!("{} needs co={}", proc.name, proc.min_code_object())));
+        }
+        return Ok(Target::amdgpu(proc, features, co));
+    }
+    let gpu = match gpu_name {
+        Some(v) => parse_sm(&v).ok_or_else(|| ParseError::new(ln, format!("invalid gpu `{v}` (expected sm_NN)")))?,
+        None => 0,
+    };
     let obj_format = match os {
         _ if arch == Arch::Air64 => ObjFormat::MetalLib,
         _ if arch == Arch::NvPtx64 => ObjFormat::Ptx,
@@ -162,6 +217,53 @@ pub fn parse_nvptx_triple(t: &str) -> Option<Target> {
         }
     }
     Some(Target::nvptx64_cuda(sm, ptx))
+}
+
+/// Parses an AMD target: `amdgpu-gfx1100`, `amdgpu-gfx11-generic`, `amdgpu-gfx1100-wave64`,
+/// `amdgpu-gfx1100-co6`, and LLVM's target IDs `amdgcn-amd-amdhsa--gfx90a:sramecc+:xnack-`
+/// (also with `-unknown-` in place of `--`).
+pub fn parse_amdgpu_triple(t: &str) -> Option<Target> {
+    let rest = t.strip_prefix("amdgpu").or_else(|| t.strip_prefix("amdgcn"))?;
+    let rest = rest.strip_prefix("-amd-amdhsa").unwrap_or(rest);
+    // `-unknown-gfx…` and `--gfx…` (an empty environment) after the vendor and OS.
+    let rest = rest.strip_prefix("-unknown").unwrap_or(rest);
+    let rest = rest.strip_prefix("--").or_else(|| rest.strip_prefix('-'))?;
+    // The longest processor name that starts `rest`, since `gfx11-generic` contains a `-`.
+    let proc = crate::target::AMDGPU_PROCS
+        .iter()
+        .filter(|p| rest.starts_with(p.name))
+        .max_by_key(|p| p.name.len())
+        .copied()?;
+    let mut tail = &rest[proc.name.len()..];
+    let mut features = 0u64;
+    // Target-ID features: `:xnack+`, `:sramecc-`.
+    while let Some(after) = tail.strip_prefix(':') {
+        // Each feature ends at its sign, so a `-` right after it is a suffix separator.
+        let end = after.find(['+', '-'])? + 1;
+        let tok = &after[..end];
+        let (name, on) = match tok.as_bytes().last()? {
+            b'+' => (&tok[..tok.len() - 1], true),
+            b'-' => (&tok[..tok.len() - 1], false),
+            _ => return None,
+        };
+        if !matches!(name, "xnack" | "sramecc") || !AmdGpuFeatures::apply(&mut features, name, on) {
+            return None;
+        }
+        tail = &after[end..];
+    }
+    let mut co = proc.min_code_object();
+    for part in tail.split('-').filter(|p| !p.is_empty()) {
+        match part {
+            "wave64" => features |= AmdGpuFeatures::WAVE64,
+            "wave32" if !proc.family.wave64_only() => {}
+            "co5" | "co6" => co = part.as_bytes()[2] - b'0',
+            _ => return None,
+        }
+    }
+    if co < proc.min_code_object() {
+        return None;
+    }
+    Some(Target::amdgpu(proc, features, co))
 }
 
 /// `air64-macos13`, `air64-ios17`, `air64-visionos2`, `air64-xros1`, `air64-apple-macosx13.0.0`, etc.

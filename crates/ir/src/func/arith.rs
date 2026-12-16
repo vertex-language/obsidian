@@ -2,33 +2,55 @@
 
 use super::*;
 
+/// `op` on two constants whose high bits (above `ty`) do not matter: the result's bits, with
+/// the same freedom. Shift amounts are modulo the width of `ty`.
+fn fold_binop(op: Opcode, ty: Type, a: u128, b: u128) -> Option<u128> {
+    let width = match ty {
+        Type::I1 => 1,
+        Type::I8 => 8,
+        Type::I16 => 16,
+        Type::I32 => 32,
+        Type::I128 => 128,
+        _ => 64,
+    };
+    let by = (b % width) as u32;
+    Some(match op {
+        Opcode::Add => a.wrapping_add(b),
+        Opcode::Sub => a.wrapping_sub(b),
+        Opcode::Mul => a.wrapping_mul(b),
+        Opcode::And => a & b,
+        Opcode::Or => a | b,
+        Opcode::Xor => a ^ b,
+        Opcode::Shl => a << by,
+        Opcode::ShrU => (a & (u128::MAX >> (128 - width))) >> by,
+        _ => return None,
+    })
+}
+
 impl Function {
+    /// The integer constant of type `ty` with the low bits of `bits`.
+    fn int_const(&mut self, ty: Type, bits: u128) -> Value {
+        if ty == Type::I128 { self.i128_const(bits as i128) } else { self.iconst(ty, bits as i64) }
+    }
+
     // =========================================================================
     // 2. Integer Arithmetic & Bitwise Operations (with O(1) Constant/Identity Folding)
     // =========================================================================
 
     pub fn binop(&mut self, op: Opcode, ty: Type, a: Value, b: Value) -> Value {
         // O(1) Constant Folding when both inputs are `Const`:
-        if let (Some(ca), Some(cb)) = (self.const_bits(a), self.const_bits(b)) {
-            match op {
-                Opcode::Add => return self.iconst(ty, (ca as i64).wrapping_add(cb as i64)),
-                Opcode::Sub => return self.iconst(ty, (ca as i64).wrapping_sub(cb as i64)),
-                Opcode::Mul => return self.iconst(ty, (ca as i64).wrapping_mul(cb as i64)),
-                Opcode::And => return self.iconst(ty, (ca & cb) as i64),
-                Opcode::Or  => return self.iconst(ty, (ca | cb) as i64),
-                Opcode::Xor => return self.iconst(ty, (ca ^ cb) as i64),
-                Opcode::Shl => return self.iconst(ty, ca.wrapping_shl(cb as u32) as i64),
-                Opcode::ShrU => return self.iconst(ty, ca.wrapping_shr(cb as u32) as i64),
-                _ => {}
-            }
+        if let (Some(ca), Some(cb)) = (self.const_bits_i128(a), self.const_bits_i128(b))
+            && let Some(bits) = fold_binop(op, ty, ca, cb)
+        {
+            return self.int_const(ty, bits);
         }
         // O(1) Algebraic Identities (`x + 0 -> x`, `x - 0 -> x`, `x * 1 -> x`, `x ^ x -> 0`):
-        if self.const_bits(b) == Some(0)
+        if self.const_bits_i128(b) == Some(0)
             && matches!(op, Opcode::Add | Opcode::Sub | Opcode::Or | Opcode::Xor | Opcode::Shl | Opcode::ShrU | Opcode::ShrS)
         {
             return a;
         }
-        if self.const_bits(b) == Some(1) && matches!(op, Opcode::Mul | Opcode::DivU | Opcode::DivS) {
+        if self.const_bits_i128(b) == Some(1) && matches!(op, Opcode::Mul | Opcode::DivU | Opcode::DivS) {
             return a;
         }
         if a == b && matches!(op, Opcode::Sub | Opcode::Xor) {
@@ -54,14 +76,11 @@ impl Function {
         {
             return a;
         }
-        if let Some(ca) = self.const_bits(a) {
-            let cb = imm as i64;
-            match op {
-                Opcode::Add => return self.iconst(ty, (ca as i64).wrapping_add(cb)),
-                Opcode::Sub => return self.iconst(ty, (ca as i64).wrapping_sub(cb)),
-                Opcode::Shl => return self.iconst(ty, ca.wrapping_shl(imm as u32) as i64),
-                _ => {}
-            }
+        if matches!(op, Opcode::Add | Opcode::Sub | Opcode::Shl)
+            && let Some(ca) = self.const_bits_i128(a)
+            && let Some(bits) = fold_binop(op, ty, ca, imm as i128 as u128)
+        {
+            return self.int_const(ty, bits);
         }
         self.bump_use(a);
         self.push_node(InstNode {

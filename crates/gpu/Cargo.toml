@@ -7,3 +7,4 @@ description = "Obsidian #![no_std] GPU analyses shared by the GPU backends: memo
 
 [dependencies]
 obsidian-ir.workspace = true
+obsidian-opt.workspace = true

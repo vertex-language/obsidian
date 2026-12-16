@@ -1,0 +1,11 @@
+[package]
+name = "obsidian-hsaco"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+obsidian-ir.workspace = true
+
+[dev-dependencies]
+obsidian-isa-amdgpu.workspace = true
