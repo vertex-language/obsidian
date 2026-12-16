@@ -125,6 +125,14 @@ impl MFunc {
         }
     }
 
+    /// Emits `op` of `arch`'s table, which no translation changes: for what only that generation
+    /// has.
+    pub fn emit_on(&mut self, arch: Arch, op: &str, defs: &[Opnd], uses: &[Opnd]) -> &mut MInst {
+        let i = self.emit("s_nop", defs, uses);
+        i.op = Op::on(arch, op).unwrap_or_else(|| panic!("no {op} on {arch:?}"));
+        i
+    }
+
     pub fn branch(&mut self, op: &str, target: u32) {
         self.emit(op, &[], &[]).target = Some(target);
     }
@@ -167,13 +175,43 @@ fn f64_source(name: &str, k: usize) -> bool {
     name.ends_with("_f64") && !name.starts_with("v_cvt_f64_") && !(k == 1 && (name.starts_with("v_ldexp") || name.starts_with("v_cmp_class")))
 }
 
-/// Applies the operand limits instruction selection does not track: a VALU instruction
-/// reads at most two scalar values (SGPRs and literals, the constant bus on GFX10 and later)
-/// and one literal; a SALU instruction has at most one literal. Extra ones are copied into
-/// registers first.
-#[allow(clippy::needless_range_loop)] // operands are replaced in place
-pub fn legalize(f: &mut MFunc) {
+/// Whether GFX9 can encode `i` in 32 bits (VOP1, VOP2, VOPC), where a literal may be its first
+/// source: no modifiers, VCC where the short form has it, and a VGPR second source.
+fn gfx9_short(i: &MInst, vregs: &[VReg]) -> bool {
     use obsidian_isa_amdgpu::{code, Fmt};
+    let vcc = |o: Opnd| matches!(o, Opnd::Phys(Operand::Reg { code: code::VCC_LO, .. }));
+    let m = &i.m;
+    if m.abs | m.neg | m.op_sel != 0 || m.clamp || m.omod != 0 {
+        return false;
+    }
+    let name = i.op.name();
+    let last = i.ops.iter().rposition(|o| *o != Opnd::None).unwrap_or(0);
+    let src1 = i.ops[i.ndefs as usize + 1];
+    let vgpr = matches!(src1, Opnd::Virt { r, .. } if vregs[r as usize].class == Class::V)
+        || matches!(src1, Opnd::Phys(Operand::Reg { code: c, .. }) if c >= code::VGPR0);
+    if matches!(i.op.fmt(), Fmt::Vop2 | Fmt::Vopc) && !vgpr {
+        return false;
+    }
+    match i.op.fmt() {
+        Fmt::Vop1 => true,
+        Fmt::Vop2 if matches!(name, "v_addc_co_u32" | "v_subb_co_u32" | "v_subbrev_co_u32") => vcc(i.ops[1]) && vcc(i.ops[last]),
+        Fmt::Vop2 if matches!(name, "v_add_co_u32" | "v_sub_co_u32" | "v_subrev_co_u32") => vcc(i.ops[1]),
+        Fmt::Vop2 if name.starts_with("v_cndmask") => vcc(i.ops[last]),
+        Fmt::Vop2 => true,
+        Fmt::Vopc => vcc(i.ops[0]),
+        _ => false,
+    }
+}
+
+/// Applies the operand limits instruction selection does not track: a VALU instruction
+/// reads at most two scalar values (SGPRs and literals, the constant bus on GFX10 and later;
+/// one on GFX9) and one literal (on GFX9 only as the first source of a 32-bit encoding); a SALU
+/// instruction has at most one literal. Extra ones are copied into registers first.
+#[allow(clippy::needless_range_loop)] // operands are replaced in place
+pub fn legalize(f: &mut MFunc, arch: Arch) {
+    use obsidian_isa_amdgpu::{code, Fmt};
+    let gfx9 = arch.is_gfx9();
+    let bus_limit = if gfx9 { 1 } else { 2 };
     let items = core::mem::take(&mut f.items);
     let mut out = Vec::with_capacity(items.len());
     for item in items {
@@ -192,18 +230,24 @@ pub fn legalize(f: &mut MFunc) {
         let first = inst.ndefs as usize;
         let last = inst.ops.iter().rposition(|o| *o != Opnd::None).map_or(0, |k| k + 1);
         // The mask or carry input must stay scalar.
-        let fixed_last = name.starts_with("v_cndmask") || name.contains("_co_ci_");
+        let fixed_last = name.starts_with("v_cndmask") || name.contains("_co_ci_") || name.starts_with("v_addc_co") || name.starts_with("v_subb");
+        let short = !gfx9 || gfx9_short(&inst, &f.vregs);
         let mut scalars: Vec<(u32, u8)> = Vec::new();
         let mut phys_scalars: Vec<u16> = Vec::new();
         let mut lits: Vec<u32> = Vec::new();
         // That one first: the others make room for it.
-        let order = fixed_last.then(|| last - 1).into_iter().chain(first..last - usize::from(fixed_last));
+        // Physical registers next, as they cannot move.
+        let rest = first..last - usize::from(fixed_last);
+        let phys = |k: &usize| matches!(inst.ops[*k], Opnd::Phys(Operand::Reg { .. }));
+        let order: Vec<usize> = fixed_last.then(|| last - 1).into_iter().chain(rest.clone().filter(phys)).chain(rest.filter(|k| !phys(k))).collect();
         for k in order {
             let o = inst.ops[k];
             let movable = !(fixed_last && k + 1 == last);
+            // GFX9: a literal only as the first source of a short encoding.
+            let lit_ok = short && (!gfx9 || k == first);
             let over = |s: &Vec<(u32, u8)>, p: &Vec<u16>, l: &Vec<u32>, extra_lit: bool| {
                 let bus = s.len() + p.len() + l.len();
-                if valu { bus > 2 || l.len() > 1 || (extra_lit && l.len() > 1) } else { l.len() > 1 }
+                if valu { bus > bus_limit || l.len() > 1 || (extra_lit && !lit_ok) } else { l.len() > 1 }
             };
             match o {
                 Opnd::Virt { r, lo, n } if valu && f.vregs[r as usize].class == Class::S => {

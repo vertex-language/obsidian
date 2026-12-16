@@ -486,7 +486,7 @@ impl Isel<'_> {
         let phys = |c: u16| Opnd::Phys(Operand::special(c));
         let (m0, ttmp2) = (phys(code::M0), phys(code::TTMP0 + 2));
         self.f.emit("s_trap", &[], &[]).m.simm = 2;
-        if self.gfx12() {
+        if self.gfx12() || self.gfx942() {
             // (Only reached where no trap handler is installed.)
             self.f.emit("s_endpgm", &[], &[]);
             return;

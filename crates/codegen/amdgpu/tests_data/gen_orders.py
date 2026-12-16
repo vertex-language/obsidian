@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes orders.obs, and orders.s and orders_gfx12.s: what `llc` makes of the same kernels.
+"""Writes orders.obs, and orders.s, orders_gfx12.s and orders_gfx942.s: what `llc` makes of the same kernels.
 
     python3 gen_orders.py /opt/homebrew/opt/llvm/bin
 """
@@ -68,7 +68,7 @@ add('barrier_dg','fence syncscope("workgroup") release\n call void @llvm.amdgcn.
 ll.append('declare i32 @llvm.amdgcn.workitem.id.x()\ndeclare void @llvm.amdgcn.s.barrier()')
 with open(os.path.join(HERE, 'orders.obs'), 'w') as f:
     f.write('\nglobal @lds: [32 x i8], align=4, space(group)\n\n' + '\n\n'.join(ob) + '\n')
-for cpu, out in [('gfx1100', 'orders.s'), ('gfx1201', 'orders_gfx12.s')]:
+for cpu, out in [('gfx1100', 'orders.s'), ('gfx1201', 'orders_gfx12.s'), ('gfx942', 'orders_gfx942.s')]:
     # (Without the pass that turns an atomic of the whole wave into one of its first lane.)
     llc = [os.path.join(sys.argv[1], 'llc'), '-mcpu=' + cpu, '-amdgpu-atomic-optimizer-strategy=None', '-o', '-']
     asm = subprocess.run(llc, input='\n'.join(ll), capture_output=True, text=True, check=True).stdout

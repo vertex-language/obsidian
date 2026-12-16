@@ -30,6 +30,7 @@ impl fmt::Display for Inst {
             }
         }
         let wide = d.name.contains("f64");
+        let arch = self.op.arch();
         let n = self.num_ops();
         let ndst = self.num_dsts();
         // Source modifiers print on the operand in VOP3 forms; VOP3P has neg_lo / neg_hi.
@@ -57,7 +58,7 @@ impl fmt::Display for Inst {
             }
             match *op {
                 Operand::Const(c) if i == 1 && d.name.starts_with("s_sendmsg_rtn") => fmt_message(f, c, RTN_MESSAGES)?,
-                _ => fmt_operand(f, *op, wide)?,
+                _ => fmt_operand_for(f, *op, wide, arch)?,
             }
             if abs {
                 f.write_char('|')?;
@@ -68,6 +69,9 @@ impl fmt::Display for Inst {
         }
         match d.fmt {
             Fmt::Sopp | Fmt::Sopk => {
+                if d.name == "s_waitcnt" && arch.is_gfx9() {
+                    return fmt_waitcnt_gfx9(f, m.simm);
+                }
                 if d.name == "s_waitcnt" {
                     return fmt_waitcnt(f, m.simm);
                 }
@@ -95,7 +99,9 @@ impl fmt::Display for Inst {
                 }
             }
             Fmt::Smem => {
-                if n == 2 {
+                if n == 2 && arch.is_gfx9() && m.offset < 0 {
+                    write!(f, ", -0x{:x}", -m.offset)?;
+                } else if n == 2 {
                     write!(f, ", 0x{:x}", m.offset)?;
                 } else if m.offset != 0 || (n == 3 && self.op.arch() == Arch::Gfx12) {
                     write!(f, " offset:0x{:x}", m.offset)?;
@@ -138,7 +144,8 @@ impl fmt::Display for Inst {
                 }
             }
             Fmt::Ds => {
-                if d.name.contains("2addr") {
+                let two = if arch.is_gfx9() { d.name.contains("read2") || d.name.contains("write2") || d.name.contains("xchg2") } else { d.name.contains("2addr") };
+                if two {
                     if m.offset != 0 {
                         write!(f, " offset0:{}", m.offset)?;
                     }
@@ -158,6 +165,7 @@ impl fmt::Display for Inst {
                 }
                 fmt_cache(f, self)?;
             }
+            Fmt::Mubuf if arch.is_gfx9() => fmt_cache(f, self)?,
             Fmt::Sop1 | Fmt::Sop2 | Fmt::Sopc | Fmt::Mubuf => {}
         }
         Ok(())
@@ -214,6 +222,15 @@ fn fmt_cache(f: &mut fmt::Formatter<'_>, inst: &Inst) -> fmt::Result {
         }
         return Ok(());
     }
+    if inst.op.arch().is_gfx9() && inst.op.fmt() != Fmt::Smem {
+        // `sc0`, `nt` and `sc1` are kept in `glc`, `slc` and `dlc`.
+        for (on, name) in [(m.glc, " sc0"), (m.slc, " nt"), (m.dlc, " sc1")] {
+            if on {
+                f.write_str(name)?;
+            }
+        }
+        return Ok(());
+    }
     if m.glc {
         f.write_str(" glc")?;
     }
@@ -251,6 +268,19 @@ fn fmt_waitcnt(f: &mut fmt::Formatter<'_>, simm: u16) -> fmt::Result {
     Ok(())
 }
 
+/// GFX9 `s_waitcnt`: `vmcnt` bits 3:0 and 15:14, `expcnt` 6:4, `lgkmcnt` 11:8. Counters at
+/// their maximum are left out, unless all are.
+fn fmt_waitcnt_gfx9(f: &mut fmt::Formatter<'_>, simm: u16) -> fmt::Result {
+    let (vm, exp, lgkm) = (simm & 0xf | (simm >> 14 & 3) << 4, simm >> 4 & 7, simm >> 8 & 0xf);
+    let all = vm == 0x3f && exp == 7 && lgkm == 0xf;
+    for (name, v, max) in [("vmcnt", vm, 0x3f), ("expcnt", exp, 7), ("lgkmcnt", lgkm, 0xf)] {
+        if v != max || all {
+            write!(f, " {name}({v})")?;
+        }
+    }
+    Ok(())
+}
+
 /// GFX12 `s_wait_alu`, as LLVM prints it: the fields that wait, or a number when the unused
 /// bits are set.
 fn fmt_wait_alu(f: &mut fmt::Formatter<'_>, simm: u16) -> fmt::Result {
@@ -270,6 +300,11 @@ fn fmt_wait_alu(f: &mut fmt::Formatter<'_>, simm: u16) -> fmt::Result {
 /// One operand, without source modifiers. `wide`: the instruction works on `f64`, which
 /// spells 1/(2π) with more digits.
 pub fn fmt_operand(f: &mut impl Write, op: Operand, wide: bool) -> fmt::Result {
+    fmt_operand_for(f, op, wide, Arch::Gfx11)
+}
+
+/// [`fmt_operand`] with the register names of `arch`.
+pub fn fmt_operand_for(f: &mut impl Write, op: Operand, wide: bool, arch: Arch) -> fmt::Result {
     match op {
         Operand::None => Ok(()),
         Operand::Off => f.write_str("off"),
@@ -281,7 +316,25 @@ pub fn fmt_operand(f: &mut impl Write, op: Operand, wide: bool) -> fmt::Result {
             code::INV_2PI => f.write_str(if wide { "0.15915494309189532" } else { "0.15915494" }),
             _ => write!(f, "<const {c}>"),
         },
+        Operand::Reg { code: c, count } if arch.is_gfx9() => fmt_reg_gfx9(f, c, count),
         Operand::Reg { code: c, count } => fmt_reg(f, c, count),
+    }
+}
+
+/// GFX9 calls codes 102–105 `flat_scratch` and `xnack_mask`, and 251 and 252 `src_vccz` and
+/// `src_execz`.
+fn fmt_reg_gfx9(f: &mut impl Write, c: u16, count: u8) -> fmt::Result {
+    let pair = |f: &mut dyn Write, name: &str, half: &str| {
+        if count == 2 { f.write_str(name) } else { write!(f, "{name}_{half}") }
+    };
+    match c {
+        102 => pair(f, "flat_scratch", "lo"),
+        103 => f.write_str("flat_scratch_hi"),
+        104 => pair(f, "xnack_mask", "lo"),
+        105 => f.write_str("xnack_mask_hi"),
+        251 => f.write_str("src_vccz"),
+        252 => f.write_str("src_execz"),
+        _ => fmt_reg(f, c, count),
     }
 }
 

@@ -1,7 +1,7 @@
 //! A wave simulator for testing (proposal 8, level 5).
 //!
-//! It runs one dispatch of a kernel on a model of GFX11 or GFX12 in wave32: per wave, EXEC, VCC, SCC,
-//! 106 SGPRs and 256 VGPRs of 32 lanes; global memory, group memory (LDS) and scratch, with
+//! It runs one dispatch of a kernel on a model of GFX11 or GFX12 in wave32, or of GFX942 in
+//! wave64: per wave, EXEC, VCC, SCC, 106 SGPRs and 256 VGPRs of 32 (64) lanes; global memory, group memory (LDS) and scratch, with
 //! their apertures in the flat address space; the kernarg segment. The initial registers come
 //! from **our** kernel descriptor, the kernarg layout from **our** metadata. The waves of a
 //! group take turns, a few instructions each, and meet at `s_barrier`.
@@ -9,8 +9,14 @@
 //! It reads assembly text: `llvm-objdump`'s disassembly of our code object when
 //! `OBSIDIAN_LLVM_BIN` is set (so what runs is what LLVM decodes from our bytes), otherwise
 //! our own listing. Its operand parser and instruction semantics are written here, apart
-//! from the encoder's tables (but for GFX12's new names of old instructions, which become
-//! the GFX11 ones again; its waits and scopes become the GFX11 waits and bits they stand for).
+//! from the encoder's tables (but for GFX12's and GFX942's names of GFX11 instructions, which
+//! become the GFX11 ones again; their waits and cache bits become the GFX11 waits and bits they
+//! stand for).
+//!
+//! GFX942 differs in what it counts and caches: its stores count in `vmcnt` (the wait that
+//! puts them in memory is `vmcnt(0)`), and the waves of a group share one cache, and with it
+//! the stores on their way, which keeps their accesses in order for each other; an acquire
+//! empties it with `buffer_inv sc1`.
 //!
 //! A memory result stays *pending* until an `s_waitcnt` retires it (vector loads in order,
 //! scalar loads at `lgkmcnt(0)`); reading or overwriting a pending register is an error, so
@@ -32,7 +38,8 @@ use obsidian_isa_amdgpu::{Arch, Op};
 
 use super::simfloat::*;
 
-const LANES: usize = 32;
+/// Lanes of storage: a wave32 wave uses the first 32.
+const LANES: usize = 64;
 const NUM_SGPRS: usize = 106;
 const NUM_VGPRS: usize = 256;
 
@@ -162,7 +169,10 @@ fn parse_line(arch: Arch, line: &str) -> Result<SInst, String> {
     let (op, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
     let op = op.trim_end_matches("_e32").trim_end_matches("_e64");
     let gfx12 = arch == Arch::Gfx12;
+    let gfx942 = arch == Arch::Gfx942;
     let op = match op {
+        "buffer_inv" | "buffer_wbl2" | "s_nop" | "s_waitcnt" if gfx942 => op,
+        _ if gfx942 => gfx942_to_gfx11(op),
         _ if !gfx12 => op,
         "s_wait_loadcnt" | "s_wait_dscnt" | "s_wait_loadcnt_dscnt" | "s_wait_kmcnt" => "s_waitcnt",
         "s_wait_storecnt" => "s_waitcnt_vscnt",
@@ -251,7 +261,15 @@ fn parse_line(arch: Arch, line: &str) -> Result<SInst, String> {
     // Operands are comma-separated; modifiers (`offset:16`, `glc`) follow the last one after
     // a space.
     let mut parts: Vec<&str> = rest.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
-    if op == "buffer_gl0_inv" {
+    if op == "buffer_gl0_inv" || op == "buffer_inv" || op == "buffer_wbl2" {
+        let mods: Vec<&str> = rest.split_whitespace().collect();
+        if op != "buffer_gl0_inv" {
+            // An invalidate at agent scope: the GFX11 one of the cache the group shares.
+            inst.glc = mods.contains(&"sc1");
+            if op == "buffer_inv" && mods.iter().any(|m| !matches!(*m, "sc0" | "sc1")) {
+                return Err(format!("unknown modifier in `{line}`"));
+            }
+        }
         parts.clear();
     }
     if let Some(last) = parts.pop() {
@@ -265,6 +283,13 @@ fn parse_line(arch: Arch, line: &str) -> Result<SInst, String> {
                 inst.offset = v;
             } else if m == "glc" || m == "th:TH_ATOMIC_RETURN" {
                 inst.glc = true;
+            } else if gfx942 && m == "sc0" {
+                // A value returned (it bypasses the cache of a load too, as GFX11's `glc`).
+                inst.glc = true;
+            } else if gfx942 && m == "sc1" {
+                // Agent scope: a load from beyond the cache the group shares.
+                inst.glc |= op.contains("_load_");
+            } else if gfx942 && m == "nt" {
             } else if m == "scope:SCOPE_DEV" {
                 // A load from beyond the L0 cache. Any store, or atomic, goes there anyway.
                 inst.glc |= op.contains("_load_");
@@ -273,6 +298,15 @@ fn parse_line(arch: Arch, line: &str) -> Result<SInst, String> {
             }
         }
     }
+    let parts = if gfx942 && op.starts_with("ds_cmpstore") && parts.len() >= 3 {
+        // `ds_cmpst` has the value to compare with first.
+        let mut p = parts;
+        let n = p.len();
+        p.swap(n - 1, n - 2);
+        p
+    } else {
+        parts
+    };
     for p in parts {
         if let Some(o) = p.strip_prefix("offset:") {
             let Tok::Int(v) = parse_tok(o)? else { return Err(format!("bad offset in `{line}`")) };
@@ -300,6 +334,14 @@ fn parse_line(arch: Arch, line: &str) -> Result<SInst, String> {
         inst.abs.push(abs);
     }
     Ok(inst)
+}
+
+/// The GFX11 name of GFX942 instruction `name` (the name itself where they are the same, or
+/// for what GFX11 lacks, which then fails as not modelled).
+fn gfx942_to_gfx11(name: &str) -> &str {
+    static MAP: std::sync::OnceLock<BTreeMap<&'static str, &'static str>> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| Arch::Gfx11.all().filter_map(|o| Some((o.to_gfx942()?.name(), o.name()))).collect());
+    map.get(name).copied().unwrap_or(name)
 }
 
 impl Program {
@@ -472,16 +514,20 @@ fn put_bytes(b: &mut [u8], v: u128) {
 }
 
 struct Wave {
+    /// 32 or 64.
+    lanes: usize,
+    /// GFX942: stores count in `vmcnt`, and the cache in [`Wave::l0`] is the group's.
+    gfx942: bool,
     s: [u32; NUM_SGPRS],
     v: Vec<[u32; LANES]>,
-    vcc: u32,
-    exec: u32,
+    vcc: u64,
+    exec: u64,
     scc: bool,
     m0: u32,
     ttmp: [u32; 16],
     /// Pending scalar loads: register indices (SGPRs).
     s_pending: Vec<bool>,
-    /// Pending vector loads, oldest first: VGPRs each fills.
+    /// Pending vector loads, oldest first: VGPRs each fills (none for a GFX942 store).
     v_queue: VecDeque<Vec<usize>>,
     v_pending: Vec<u32>,
     /// VGPRs a group memory, `bpermute` or flat result may still be on its way into.
@@ -492,7 +538,8 @@ struct Wave {
     signaled: bool,
     /// Stores not yet in memory, oldest first.
     stores: Vec<(u64, u8)>,
-    /// Bytes loaded before, which later loads may read again.
+    /// Bytes loaded before, which later loads may read again (on GFX942 this and
+    /// [`Wave::stores`] are the group's, swapped in while the wave runs).
     l0: BTreeMap<u64, u8>,
     /// Per lane; none if the descriptor does not ask for it.
     scratch: Option<Vec<Vec<u8>>>,
@@ -555,9 +602,10 @@ impl Wave {
                 let lo = self.s[r] as u64;
                 if n >= 2 { lo | (self.s[r + 1] as u64) << 32 } else { lo }
             }
-            Tok::VccLo => self.vcc as u64,
-            Tok::Vcc => self.vcc as u64,
-            Tok::ExecLo | Tok::Exec => self.exec as u64,
+            Tok::VccLo => self.vcc & 0xffff_ffff,
+            Tok::Vcc => self.vcc,
+            Tok::ExecLo => self.exec & 0xffff_ffff,
+            Tok::Exec => self.exec,
             Tok::Null => 0,
             Tok::Scc => self.scc as u64,
             Tok::M0 => self.m0 as u64,
@@ -635,8 +683,10 @@ impl Wave {
                     self.s[r + 1] = (v >> 32) as u32;
                 }
             }
-            Tok::VccLo | Tok::Vcc => self.vcc = v as u32,
-            Tok::ExecLo | Tok::Exec => self.exec = v as u32,
+            Tok::VccLo => self.vcc = self.vcc & !0xffff_ffff | v & 0xffff_ffff,
+            Tok::Vcc => self.vcc = v,
+            Tok::ExecLo => self.exec = self.exec & !0xffff_ffff | v & 0xffff_ffff,
+            Tok::Exec => self.exec = v,
             Tok::Null => {}
             Tok::M0 => self.m0 = v as u32,
             _ => return Err(self.err(inst, "bad scalar destination")),
@@ -661,13 +711,22 @@ impl Wave {
 
     /// A lane mask result: active lanes' bits, inactive ones 0.
     fn mask(&self, mut f: impl FnMut(usize) -> bool) -> u64 {
-        let mut m = 0u32;
-        for l in 0..LANES {
+        let mut m = 0u64;
+        for l in 0..self.lanes {
             if self.exec >> l & 1 != 0 && f(l) {
                 m |= 1 << l;
             }
         }
-        m as u64
+        m
+    }
+
+    /// VCC and EXEC as the operands that name them whole.
+    fn vcc_tok(&self) -> Tok {
+        if self.lanes == 64 { Tok::Vcc } else { Tok::VccLo }
+    }
+
+    fn exec_tok(&self) -> Tok {
+        if self.lanes == 64 { Tok::Exec } else { Tok::ExecLo }
     }
 }
 
@@ -826,20 +885,24 @@ impl Dispatch<'_> {
 
     pub fn run(&self, mem: &mut Memory) -> Result<(), String> {
         let gfx12 = self.prog.arch == Arch::Gfx12;
+        let gfx942 = self.prog.arch == Arch::Gfx942;
         let kd = &self.kd;
         let props = kd.kernel_code_properties;
         if props & !(1 << 3 | 1 << 10) != 0 {
             return Err(format!("user SGPRs other than the kernarg pointer: {props:#x}"));
         }
-        if props & (1 << 10) == 0 {
-            return Err(String::from("the simulator runs wave32 only"));
+        // GFX9 runs wave64 only, and has no wave32 bit.
+        if props & (1 << 10) == 0 && !gfx942 {
+            return Err(String::from("the simulator runs GFX11 and GFX12 in wave32 only"));
         }
+        let lanes = if gfx942 { 64 } else { 32 };
         let rsrc1 = kd.compute_pgm_rsrc1;
         if !gfx12 && rsrc1 >> 23 & 1 != 0 {
             return Err(String::from("IEEE mode is on: `v_min` and `v_max` would return signaling NaNs"));
         }
         let rsrc2 = kd.compute_pgm_rsrc2;
-        let max_vgpr = ((rsrc1 & 0x3f) as usize + 1) * 8;
+        // GFX942: the VGPRs before the accumulation registers.
+        let max_vgpr = if gfx942 { ((kd.compute_pgm_rsrc3 & 0x3f) as usize + 1) * 4 } else { ((rsrc1 & 0x3f) as usize + 1) * 8 };
         let user_count = ((rsrc2 >> 1) & 0x1f) as usize;
         let wg_enabled = [rsrc2 >> 7 & 1 != 0, rsrc2 >> 8 & 1 != 0, rsrc2 >> 9 & 1 != 0];
         let tid_dims = ((rsrc2 >> 11) & 3) as usize + 1;
@@ -858,8 +921,10 @@ impl Dispatch<'_> {
             for gy in 0..self.groups[1] {
                 for gx in 0..self.groups[0] {
                     let mut waves = Vec::new();
-                    for w in 0..threads.div_ceil(LANES) {
+                    for w in 0..threads.div_ceil(lanes) {
                         let mut wave = Wave {
+                            lanes,
+                            gfx942,
                             s: [0; NUM_SGPRS],
                             v: vec![[0xdead_beef; LANES]; NUM_VGPRS],
                             vcc: 0,
@@ -901,8 +966,8 @@ impl Dispatch<'_> {
                                 k += 1;
                             }
                         }
-                        for l in 0..LANES {
-                            let flat = (w * LANES + l) as u32;
+                        for l in 0..lanes {
+                            let flat = (w * lanes + l) as u32;
                             if (flat as usize) < threads {
                                 wave.exec |= 1 << l;
                             }
@@ -929,6 +994,10 @@ impl Dispatch<'_> {
 
     fn run_group(&self, waves: &mut [Wave], mem: &mut Memory, lds: &mut Vec<u8>) -> Result<(), String> {
         let mut turn = 0usize;
+        // GFX942: the cache of the compute unit the group runs on, and the stores on their way
+        // through it.
+        let shared = self.prog.arch == Arch::Gfx942;
+        let (mut group_l0, mut group_stores) = (BTreeMap::new(), Vec::new());
         while waves.iter().any(|w| w.state != Run::Done) {
             if waves.iter().all(|w| w.state != Run::Ready) {
                 waves.iter_mut().filter(|w| w.state == Run::Barrier).for_each(|w| w.state = Run::Ready);
@@ -936,6 +1005,10 @@ impl Dispatch<'_> {
             for w in waves.iter_mut().filter(|w| w.state == Run::Ready) {
                 // Turns of different lengths, so that waves meet in many ways.
                 turn += 1;
+                if shared {
+                    core::mem::swap(&mut w.l0, &mut group_l0);
+                    core::mem::swap(&mut w.stores, &mut group_stores);
+                }
                 for _ in 0..3 + turn * 7 % 11 {
                     self.step(w, &mut Env { arch: self.prog.arch, mem, lds })?;
                     if w.state != Run::Ready {
@@ -945,6 +1018,10 @@ impl Dispatch<'_> {
                 // Stores do arrive at some point without being waited for.
                 if turn.is_multiple_of(61) {
                     w.flush(mem)?;
+                }
+                if shared {
+                    core::mem::swap(&mut w.l0, &mut group_l0);
+                    core::mem::swap(&mut w.stores, &mut group_stores);
                 }
             }
         }
@@ -1007,6 +1084,19 @@ fn exec_inst(w: &mut Wave, i: &SInst, env: &mut Env) -> Result<Option<Flow>, Str
             w.l0.clear();
             return Ok(None);
         }
+        "buffer_inv" => {
+            if !i.glc {
+                return Err(w.err(i, "an invalidate not at agent scope"));
+            }
+            w.l0.clear();
+            w.v_queue.push_back(Vec::new());
+            return Ok(None);
+        }
+        // The stores are written back where `vmcnt(0)` finds them.
+        "buffer_wbl2" => {
+            w.v_queue.push_back(Vec::new());
+            return Ok(None);
+        }
         "s_waitcnt_depctr" => {
             if o != &[Tok::Int(0xfff)] {
                 return Err(w.err(i, "only va_vdst is modelled"));
@@ -1021,6 +1111,10 @@ fn exec_inst(w: &mut Wave, i: &SInst, env: &mut Env) -> Result<Option<Flow>, Str
                     for r in w.v_queue.pop_front().unwrap() {
                         w.v_pending[r] -= 1;
                     }
+                }
+                // GFX942 counts its stores here.
+                if w.gfx942 && n == 0 {
+                    w.flush(env.mem)?;
                 }
             }
             if i.kmcnt {
@@ -1066,7 +1160,7 @@ fn exec_inst(w: &mut Wave, i: &SInst, env: &mut Env) -> Result<Option<Flow>, Str
     if op == "ds_bpermute_b32" {
         let (a, x) = (w.vread(i, 1, Ty::B32)?, w.vread(i, 2, Ty::B32)?);
         let r: [u64; LANES] = core::array::from_fn(|l| {
-            let from = ((a[l] as u32).wrapping_add(i.offset as u32) / 4) as usize % LANES;
+            let from = ((a[l] as u32).wrapping_add(i.offset as u32) / 4) as usize % w.lanes;
             if w.exec >> from & 1 != 0 { x[from] } else { 0 }
         });
         w.vwrite(i, &o[0].clone(), &r, false)?;
@@ -1238,7 +1332,12 @@ fn vector_memory(w: &mut Wave, i: &SInst, env: &mut Env, family: &str, rest: &st
         }
     }
     w.lds_busy |= matches!(family, "ds" | "flat");
-    let Some(d) = dst else { return Ok(()) };
+    let Some(d) = dst else {
+        if w.gfx942 && family != "ds" {
+            w.v_queue.push_back(Vec::new());
+        }
+        return Ok(());
+    };
     for l in (0..LANES).filter(|&l| w.exec >> l & 1 != 0) {
         for k in 0..dwords {
             w.v[d + k][l] = (out[l] >> (32 * k)) as u32;
@@ -1296,14 +1395,23 @@ fn salu(w: &mut Wave, i: &SInst) -> Result<(), String> {
         }
         "s_and_saveexec_b32" | "s_and_saveexec_b64" => {
             let s0 = src(w, 1, ty)?;
-            let old = w.exec as u64;
-            w.exec = (s0 & old) as u32;
+            let old = w.exec;
+            w.exec = s0 & old & mask;
             (old, Some(w.exec != 0))
         }
-        "s_or_saveexec_b32" => {
-            let (s0, old) = (src(w, 1, ty)?, u64::from(w.exec));
-            w.exec = (s0 | old) as u32;
+        "s_or_saveexec_b32" | "s_or_saveexec_b64" => {
+            let (s0, old) = (src(w, 1, ty)?, w.exec);
+            w.exec = (s0 | old) & mask;
             (old, Some(w.exec != 0))
+        }
+        "s_and_not1_saveexec_b32" | "s_and_not1_saveexec_b64" => {
+            let (s0, old) = (src(w, 1, ty)?, w.exec);
+            w.exec = s0 & !old & mask;
+            (old, Some(w.exec != 0))
+        }
+        "s_ctz_i32_b32" | "s_ctz_i32_b64" => {
+            let x = src(w, 1, ty)? & mask;
+            (if x == 0 { 0xffff_ffff } else { u64::from(x.trailing_zeros()) }, None)
         }
         "s_add_u32" => {
             let r = src(w, 1, ty)? + src(w, 2, ty)?;
@@ -1390,8 +1498,11 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
             "u64" | "i64" => (usize::from(!x), Ty::B64),
             _ => (usize::from(!x), Ty::B32),
         };
-        // The 32-bit form writes VCC implicitly.
-        let (first, dst) = if !x && o.len() == 2 { (0, Tok::VccLo) } else if x { (first, Tok::ExecLo) } else { (first, o[0].clone()) };
+        // The 32-bit form writes VCC implicitly. GFX942's `v_cmpx` writes an SGPR pair (VCC in
+        // the 32-bit form) as well as EXEC.
+        let also = (x && o.len() == 3).then(|| o[0].clone());
+        let first = if also.is_some() { 1 } else { first };
+        let (first, dst) = if !x && o.len() == 2 { (0, w.vcc_tok()) } else if x { (first, w.exec_tok()) } else { (first, o[0].clone()) };
         let a = w.vread(i, first, ty)?;
         let b = w.vread(i, first + 1, if cc == "class" { Ty::B32 } else { ty })?;
         let mut bad = false;
@@ -1415,6 +1526,9 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
         if bad {
             return Err(w.err(i, "bad condition"));
         }
+        if let Some(d) = also {
+            w.swrite(i, &d, m)?;
+        }
         return w.swrite(i, &dst, m);
     }
     match op {
@@ -1426,17 +1540,17 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
         "v_readlane_b32" => {
             let Tok::V(r, 1) = o[1] else { return Err(w.err(i, "bad source")) };
             w.check_v(i, r, 1)?;
-            let l = w.sread(i, &o[2], Ty::B32)? as usize % LANES;
+            let l = w.sread(i, &o[2], Ty::B32)? as usize % w.lanes;
             return w.swrite(i, &o[0].clone(), u64::from(w.v[r][l]));
         }
         "v_add_co_u32" | "v_sub_co_u32" | "v_add_co_ci_u32" | "v_sub_co_ci_u32" => {
             // d, carry-out (or vcc in the 32-bit form), a, b[, carry-in]
             let ci = op.contains("_ci_");
             let short = (ci && o.len() == 4) || (!ci && o.len() == 3);
-            let (dst, cdst, base) = if short { (o[0].clone(), Tok::VccLo, 1) } else { (o[0].clone(), o[1].clone(), 2) };
+            let (dst, cdst, base) = if short { (o[0].clone(), w.vcc_tok(), 1) } else { (o[0].clone(), o[1].clone(), 2) };
             let a = w.vread(i, base, Ty::B32)?;
             let b = w.vread(i, base + 1, Ty::B32)?;
-            let cin = if ci { if short { w.vcc as u64 } else { w.sread(i, &o[base + 2], Ty::B32)? } } else { 0 };
+            let cin = if ci { if short { w.vcc } else { w.sread(i, &o[base + 2], Ty::B32)? } } else { 0 };
             let mut res = [0u64; LANES];
             let mut carry = [false; LANES];
             for l in 0..LANES {
@@ -1459,7 +1573,7 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
             // d, false, true[, mask] (vcc in the 32-bit form)
             let a = w.vread(i, 1, Ty::B32)?;
             let b = w.vread(i, 2, Ty::B32)?;
-            let m = if o.len() > 3 { w.sread(i, &o[3], Ty::B32)? } else { w.vcc as u64 };
+            let m = if o.len() > 3 { w.sread(i, &o[3], Ty::B32)? } else { w.vcc };
             let r: [u64; LANES] = core::array::from_fn(|l| if m >> l & 1 != 0 { b[l] } else { a[l] });
             return w.vwrite(i, &o[0].clone(), &r, false);
         }
@@ -1619,6 +1733,7 @@ fn valu(w: &mut Wave, i: &SInst) -> Result<(), String> {
                 }
             }
             "v_mbcnt_lo_u32_b32" => ((a32() & ((1u64 << l) - 1) as u32).count_ones() + b32()) as u64,
+            "v_mbcnt_hi_u32_b32" => ((a32() & ((1u64 << l.saturating_sub(32)) - 1) as u32 & if l >= 32 { u32::MAX } else { 0 }).count_ones() + b32()) as u64,
             "v_add_f32" => (f32of(s(0, l)) + f32of(s(1, l))).to_bits() as u64,
             "v_sub_f32" => (f32of(s(0, l)) - f32of(s(1, l))).to_bits() as u64,
             "v_subrev_f32" => (f32of(s(1, l)) - f32of(s(0, l))).to_bits() as u64,
@@ -1673,7 +1788,13 @@ fn section<'e>(elf: &'e [u8], name: &str) -> Option<(u64, &'e [u8])> {
 
 /// The generation a module is compiled for.
 pub fn arch_of(l: &crate::Lowered) -> Arch {
-    if l.proc.starts_with("gfx12") { Arch::Gfx12 } else { Arch::Gfx11 }
+    if l.proc.starts_with("gfx12") {
+        Arch::Gfx12
+    } else if l.proc.starts_with("gfx9") {
+        Arch::Gfx942
+    } else {
+        Arch::Gfx11
+    }
 }
 
 /// The kernel's code as the simulator reads it: LLVM's disassembly of our code object when

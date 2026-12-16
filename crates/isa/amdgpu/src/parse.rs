@@ -6,7 +6,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::inst::{is_carry, is_cmpx, is_cndmask, is_mix, Inst, Mods, MAX_OPS};
+use crate::inst::{is_carry, is_carry_out, is_cmpx, is_cndmask, is_mix, Inst, Mods, MAX_OPS};
 use crate::op::{Arch, Fmt, Op, OpDesc};
 use crate::operand::{code, Operand, INLINE_F32};
 use crate::print::{ATOMIC_HINTS, LOAD_HINTS, SCOPES, STORE_HINTS, WAIT_ALU_FIELDS};
@@ -54,7 +54,7 @@ pub fn parse_inst_for(arch: Arch, text: &str) -> Result<Inst, ParseError> {
     let mut m = Mods::default();
 
     if name == "s_waitcnt" && rest.contains('(') {
-        m.simm = parse_waitcnt(rest)?;
+        m.simm = if arch.is_gfx9() { parse_waitcnt_gfx9(rest)? } else { parse_waitcnt(rest)? };
         return Ok(Inst::new(op, &[]).with(m));
     }
     if name.starts_with("s_setreg") {
@@ -69,7 +69,7 @@ pub fn parse_inst_for(arch: Arch, text: &str) -> Result<Inst, ParseError> {
     let mut ops: Vec<Operand> = Vec::new();
     let mut neg_abs: Vec<(bool, bool)> = Vec::new();
     for t in &operand_texts {
-        let (o, neg, abs) = parse_operand(t, d.name)?;
+        let (o, neg, abs) = parse_operand(t, d.name, arch)?;
         ops.push(o);
         neg_abs.push((neg, abs));
     }
@@ -101,6 +101,10 @@ pub fn parse_inst_for(arch: Arch, text: &str) -> Result<Inst, ParseError> {
         let t = t.as_str();
         match t {
             "clamp" => m.clamp = true,
+            // GFX942's cache bits, kept in GFX9's fields.
+            "sc0" if arch.is_gfx9() => m.glc = true,
+            "nt" if arch.is_gfx9() => m.slc = true,
+            "sc1" if arch.is_gfx9() => m.dlc = true,
             "glc" => m.glc = true,
             "slc" => m.slc = true,
             "dlc" => m.dlc = true,
@@ -181,12 +185,15 @@ pub(crate) fn fits_e32(inst: &Inst) -> bool {
     let name = inst.op.name();
     let o = &inst.ops;
     let vcc = |op: Operand| matches!(op, Operand::Reg { code: code::VCC_LO, .. });
+    let gfx9 = inst.op.arch().is_gfx9();
     match inst.op.fmt() {
+        Fmt::Vop2 if is_carry_out(name) => o[0].is_vgpr() && vcc(o[1]) && o[3].is_vgpr() && o[4].is_none(),
+        Fmt::Vopc if gfx9 => vcc(o[0]) && o[2].is_vgpr(),
         Fmt::Vop1 => inst.num_ops() == 0 || o[0].is_vgpr() || name == "v_readfirstlane_b32",
         Fmt::Vop2 if is_carry(name) => o[0].is_vgpr() && vcc(o[1]) && o[3].is_vgpr() && vcc(o[4]),
         Fmt::Vop2 if is_cndmask(name) => o[0].is_vgpr() && o[2].is_vgpr() && vcc(o[3]),
-        Fmt::Vop2 if name.starts_with("v_fmamk_") => o[0].is_vgpr() && o[2].lit().is_some() && o[3].is_vgpr(),
-        Fmt::Vop2 if name.starts_with("v_fmaak_") => o[0].is_vgpr() && o[2].is_vgpr() && o[3].lit().is_some(),
+        Fmt::Vop2 if crate::inst::is_madmk(name) => o[0].is_vgpr() && o[2].lit().is_some() && o[3].is_vgpr(),
+        Fmt::Vop2 if crate::inst::is_madak(name) => o[0].is_vgpr() && o[2].is_vgpr() && o[3].lit().is_some(),
         Fmt::Vop2 => o[0].is_vgpr() && o[2].is_vgpr() && o[3].is_none(),
         Fmt::Vopc if is_cmpx(name) => o[1].is_vgpr(),
         Fmt::Vopc => vcc(o[0]) && o[2].is_vgpr(),
@@ -260,13 +267,13 @@ fn is_modifier(t: &str) -> bool {
     // `[` first.
     let colon = t.find(':');
     let bracket = t.find('[');
-    matches!(t, "clamp" | "glc" | "slc" | "dlc" | "gds")
+    matches!(t, "clamp" | "glc" | "slc" | "dlc" | "gds" | "sc0" | "sc1" | "nt")
         || matches!((colon, bracket), (Some(c), None) if c > 0)
         || matches!((colon, bracket), (Some(c), Some(b)) if c < b)
 }
 
 /// One operand with its `-` and `|..|` modifiers.
-fn parse_operand(t: &str, name: &str) -> Result<(Operand, bool, bool), ParseError> {
+fn parse_operand(t: &str, name: &str, arch: Arch) -> Result<(Operand, bool, bool), ParseError> {
     let mut s = t.trim();
     let mut neg = false;
     let mut abs = false;
@@ -286,14 +293,14 @@ fn parse_operand(t: &str, name: &str) -> Result<(Operand, bool, bool), ParseErro
     }
     if neg && s.starts_with(|c: char| c.is_ascii_digit()) {
         // `-|1.0|` and the like: a modifier on a constant.
-        let o = parse_plain(s, name)?;
+        let o = parse_plain(s, name, arch)?;
         return Ok((o, true, abs));
     }
-    Ok((parse_plain(s, name)?, neg, abs))
+    Ok((parse_plain(s, name, arch)?, neg, abs))
 }
 
-fn parse_plain(s: &str, name: &str) -> Result<Operand, ParseError> {
-    if let Some(o) = parse_reg(s)? {
+fn parse_plain(s: &str, name: &str, arch: Arch) -> Result<Operand, ParseError> {
+    if let Some(o) = parse_reg(s, arch)? {
         return Ok(o);
     }
     if s == "off" {
@@ -332,7 +339,24 @@ fn float_operand(x: f64, name: &str) -> Operand {
     }
 }
 
-fn parse_reg(s: &str) -> Result<Option<Operand>, ParseError> {
+fn parse_reg(s: &str, arch: Arch) -> Result<Option<Operand>, ParseError> {
+    if arch.is_gfx9() {
+        let gfx9 = match s {
+            "flat_scratch" => Some((102, 2)),
+            "flat_scratch_lo" => Some((102, 1)),
+            "flat_scratch_hi" => Some((103, 1)),
+            "xnack_mask" => Some((104, 2)),
+            "xnack_mask_lo" => Some((104, 1)),
+            "xnack_mask_hi" => Some((105, 1)),
+            "src_vccz" | "vccz" => Some((251, 1)),
+            "src_execz" | "execz" => Some((252, 1)),
+            "null" => return Err(bad("GFX9 has no `null`")),
+            _ => None,
+        };
+        if let Some((c, count)) = gfx9 {
+            return Ok(Some(Operand::Reg { code: c, count }));
+        }
+    }
     let special = match s {
         "vcc_lo" => Some((code::VCC_LO, 1)),
         "vcc_hi" => Some((code::VCC_HI, 1)),
@@ -457,6 +481,23 @@ fn parse_wait_alu(s: &str) -> Result<u16, ParseError> {
             return Err(bad(part));
         }
         v = v & !(mask << f.1) | (n as u16) << f.1;
+    }
+    Ok(v)
+}
+
+/// GFX9's `s_waitcnt`: `vmcnt` in bits 3:0 and 15:14, `expcnt` in 6:4, `lgkmcnt` in 11:8.
+fn parse_waitcnt_gfx9(s: &str) -> Result<u16, ParseError> {
+    let mut v: u16 = 0xcf7f;
+    for part in s.split(|c: char| c == '&' || c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()) {
+        let (name, rest) = part.split_once('(').ok_or_else(|| bad(part))?;
+        let n = parse_int(rest.strip_suffix(')').ok_or_else(|| bad(part))?).ok_or_else(|| bad(part))? as u16;
+        match name {
+            "vmcnt" if n <= 0x3f => v = v & !0xc00f | n & 0xf | (n >> 4) << 14,
+            "expcnt" if n <= 7 => v = v & !0x70 | n << 4,
+            "lgkmcnt" if n <= 0xf => v = v & !0xf00 | n << 8,
+            "vmcnt" | "expcnt" | "lgkmcnt" => return Err(bad(part)),
+            _ => return Err(unsupported(part)),
+        }
     }
     Ok(v)
 }

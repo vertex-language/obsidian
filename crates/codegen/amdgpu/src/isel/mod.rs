@@ -572,6 +572,10 @@ impl<'a> Isel<'a> {
         self.layout.arch == obsidian_isa_amdgpu::Arch::Gfx12
     }
 
+    fn gfx942(&self) -> bool {
+        self.layout.arch == obsidian_isa_amdgpu::Arch::Gfx942
+    }
+
     /// The address of `offset` bytes into constant variable `sym`: the distance from the code,
     /// which is known when the code object is written, added to the program counter.
     fn const_address(&mut self, sym: u32, offset: i32) -> Result<Val, AmdgpuError> {

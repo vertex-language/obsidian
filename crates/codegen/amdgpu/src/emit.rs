@@ -34,6 +34,8 @@ pub fn lower(f: &MFunc, a: &Assignment, arch: Arch) -> Vec<PItem> {
                 let n = ops.iter().rposition(|o| !o.is_none()).map_or(0, |k| k + 1);
                 let op = match i.op.arch() {
                     Arch::Gfx11 if arch == Arch::Gfx12 => i.op.to_gfx12().expect("an instruction GFX12 has"),
+                    // (Copies made after translation.)
+                    Arch::Gfx11 if arch == Arch::Gfx942 => i.op.to_gfx942().expect("an instruction GFX942 has"),
                     _ => i.op,
                 };
                 let mut inst = Inst::new(op, &ops[..n]).with(i.m);
@@ -132,7 +134,7 @@ impl WaitState {
 }
 
 /// Registers an operand covers, as indices into [`WaitState::regs`].
-fn regs_of(o: Operand) -> core::ops::Range<usize> {
+pub(crate) fn regs_of(o: Operand) -> core::ops::Range<usize> {
     match o {
         Operand::Reg { code, count } if !(128..code::VGPR0).contains(&code) => {
             let c = if code >= code::VGPR0 { 256 + (code - code::VGPR0) as usize } else { code as usize };
@@ -143,14 +145,15 @@ fn regs_of(o: Operand) -> core::ops::Range<usize> {
 }
 
 /// The registers an instruction writes, with a load's memory result separate.
-fn defs_uses(inst: &Inst) -> (Vec<Operand>, Vec<Operand>) {
+pub(crate) fn defs_uses(inst: &Inst) -> (Vec<Operand>, Vec<Operand>) {
     let name = inst.op.name();
     let n = inst.num_ops();
     let nd = match inst.op.fmt() {
         Fmt::Sop1 | Fmt::Sop2 | Fmt::Sopk => usize::from(!name.starts_with("s_cmp")).min(n),
         Fmt::Smem => usize::from(name.starts_with("s_load") || name.starts_with("s_buffer_load")),
         Fmt::Flat | Fmt::Global | Fmt::Scratch => usize::from(name.contains("_load") || name.contains("atomic") && (inst.m.glc || inst.m.th & 1 != 0)),
-        Fmt::Ds => usize::from(name.contains("load") || name.contains("_rtn_") || name.contains("permute")),
+        // (GFX9 says `ds_read` for a load.)
+        Fmt::Ds => usize::from(name.contains("load") || name.starts_with("ds_read") || name.contains("_rtn_") || name.contains("permute")),
         _ => inst.num_dsts(),
     };
     let ops: Vec<Operand> = inst.ops[..n].to_vec();
@@ -168,6 +171,12 @@ fn wait_for(n: Need, arch: Arch) -> Vec<PItem> {
         PItem::Inst { inst, target: None, reloc: None }
     };
     let mut out = Vec::new();
+    if arch == Arch::Gfx942 {
+        if n != Need::default() {
+            out.push(one("s_waitcnt", crate::gfx9::waitcnt9(n.vm.unwrap_or(63) as u16, if n.km || n.ds { 0 } else { 15 })));
+        }
+        return out;
+    }
     if arch == Arch::Gfx11 {
         // expcnt 2:0, lgkmcnt 9:4, vmcnt 15:10.
         let lgkm = if n.km || n.ds { 0 } else { 63 };
@@ -192,6 +201,10 @@ fn waits_for(inst: &Inst) -> Option<Need> {
     let m = inst.m.simm;
     let count = |n: u16| (n < 63).then_some(u32::from(n));
     Some(match inst.op.name() {
+        "s_waitcnt" if inst.op.arch() == Arch::Gfx942 => {
+            let (vm, lgkm) = crate::gfx9::waitcnt9_counts(m);
+            Need { km: lgkm == 0, ds: lgkm == 0, vm: count(vm) }
+        }
         "s_waitcnt" => Need { km: m >> 4 & 63 == 0, ds: m >> 4 & 63 == 0, vm: count(m >> 10) },
         "s_wait_loadcnt" => Need { vm: count(m), ..Need::default() },
         "s_wait_dscnt" => Need { ds: m == 0, ..Need::default() },
@@ -256,8 +269,8 @@ pub fn insert_waits(items: Vec<PItem>, labels: u32, arch: Arch) -> Vec<PItem> {
                 }
                 // A load still under way must not fill a cache after it was invalidated. (LLVM is
                 // not sure that this is needed, and does it. On GFX12 the invalidate is in order
-                // with the loads, and counted as one.)
-                if inst.op.fmt() == Fmt::Mubuf && st.all().vm.is_some() {
+                // with the loads, and counted as one. GFX942's write-back is not an invalidate.)
+                if inst.op.fmt() == Fmt::Mubuf && inst.op.name() != "buffer_wbl2" && st.all().vm.is_some() {
                     need.vm = Some(0);
                 }
                 if st.flat {
@@ -293,6 +306,11 @@ pub fn insert_waits(items: Vec<PItem>, labels: u32, arch: Arch) -> Vec<PItem> {
                     }
                 } else if name == "global_inv" {
                     st.vm_issued += 1;
+                } else if arch == Arch::Gfx942 && matches!(fmt, Fmt::Flat | Fmt::Global | Fmt::Scratch | Fmt::Mubuf) {
+                    // GFX9 counts stores, atomics without a result and cache operations in
+                    // `vmcnt`, in order with the loads. A flat one counts in `lgkmcnt` too.
+                    st.vm_issued += 1;
+                    st.flat |= fmt == Fmt::Flat;
                 }
                 if let Some(t) = target
                     && !seen_label[t as usize]

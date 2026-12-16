@@ -10,7 +10,8 @@
 //! active; nothing else can reach it.)
 //!
 //! SGPR tuples are aligned (a pair to an even register, four or more to a multiple of four);
-//! VGPR tuples need no alignment on GFX10 and later. A register whose last read is in an
+//! VGPR tuples need no alignment on GFX10 and later, and start at an even register on GFX942
+//! (a register read as the low half of a 64-bit operand too). A register whose last read is in an
 //! instruction may be reused for that instruction's result. There is no spilling yet: running
 //! out of registers is an error.
 
@@ -18,14 +19,16 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use obsidian_isa_amdgpu::{code, Operand};
+use obsidian_isa_amdgpu::{code, Arch, Operand};
 
 use crate::kernel::Usage;
 use crate::mir::{Class, Item, MFunc, Opnd};
 use crate::AmdgpuError;
 
-/// SGPRs `s0`..`s105`.
+/// SGPRs `s0`..`s105` (GFX10 and later; GFX9 has `s0`..`s101`, then `flat_scratch` and the
+/// XNACK mask).
 const NUM_SGPRS: u16 = 106;
+const NUM_SGPRS_GFX9: u16 = 102;
 
 /// A physical assignment: the operand code of each virtual register's first dword.
 pub struct Assignment {
@@ -33,7 +36,9 @@ pub struct Assignment {
     pub usage: Usage,
 }
 
-pub fn allocate(f: &MFunc, max_vgprs: u16, func_name: &str) -> Result<Assignment, AmdgpuError> {
+pub fn allocate(f: &MFunc, max_vgprs: u16, arch: Arch, func_name: &str) -> Result<Assignment, AmdgpuError> {
+    let gfx9 = arch.is_gfx9();
+    let num_sgprs = if gfx9 { NUM_SGPRS_GFX9 } else { NUM_SGPRS };
     let n = f.vregs.len();
     let mut start = vec![usize::MAX; n];
     let mut end = vec![0usize; n];
@@ -113,8 +118,8 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, func_name: &str) -> Result<Assignment
         let v = f.vregs[r];
         let w = v.width as usize;
         let (busy, limit, align) = match v.class {
-            Class::S => (&mut s_busy, NUM_SGPRS as usize, if w >= 4 { 4 } else if w == 2 { 2 } else { 1 }),
-            Class::V => (&mut v_busy, max_vgprs as usize, 1),
+            Class::S => (&mut s_busy, num_sgprs as usize, if w >= 4 { 4 } else if w == 2 { 2 } else { 1 }),
+            Class::V => (&mut v_busy, max_vgprs as usize, if gfx9 && (w >= 2 || wide_extra[r]) { 2 } else { 1 }),
         };
         // Free registers whose interval ended before this one starts, or at its start when
         // that was a read (a value read for the last time by the instruction defining this
@@ -163,7 +168,8 @@ pub fn allocate(f: &MFunc, max_vgprs: u16, func_name: &str) -> Result<Assignment
             }
         }
     }
-    let sgprs = max_s as u32 + if uses_vcc { 2 } else { 0 };
+    // GFX9 counts VCC, `flat_scratch` and the XNACK mask too, as LLVM always does on GFX942.
+    let sgprs = max_s as u32 + if gfx9 { 6 } else if uses_vcc { 2 } else { 0 };
     Ok(Assignment { phys, usage: Usage { sgprs, vgprs: max_v as u32 } })
 }
 

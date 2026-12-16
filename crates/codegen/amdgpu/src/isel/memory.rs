@@ -11,6 +11,10 @@
 //! is done; an acquire waits for its own access and then empties the caches that other waves
 //! do not write through: L0 (per compute unit), and L1 (per shader array) at agent scope.
 //! GFX12 says the same differently: an access and an invalidate name the scope they are for.
+//! On GFX942 (LLVM's `SIGfx940CacheControl`) an atomic load or store names the agent scope
+//! (`sc1`) to bypass the caches of the compute unit; a release writes back L2 (`buffer_wbl2
+//! sc1`) and an acquire invalidates (`buffer_inv sc1`). The waves of a group share a compute
+//! unit there, so group scope needs neither.
 
 use alloc::format;
 use alloc::string::String;
@@ -18,7 +22,7 @@ use alloc::vec::Vec;
 
 use obsidian_ir as ir;
 use obsidian_ir::{GpuOp, MemSpace, Opcode, Type};
-use obsidian_isa_amdgpu::{code, Mods, Operand};
+use obsidian_isa_amdgpu::{code, Arch, Mods, Operand};
 
 use super::{Isel, Val};
 use crate::mir::{Class, Opnd};
@@ -180,6 +184,11 @@ impl Isel<'_> {
                 let th = u8::from(dst.is_some() && name.contains("_atomic_"));
                 Mods { offset: a.offset, scope: SCOPE_DEV, th, ..Mods::default() }
             }
+            // `sc0` for a value returned, `sc1` (kept in `dlc`) for agent scope on a load or store.
+            Family::Global | Family::Flat if atomic && self.gfx942() => {
+                let rmw = name.contains("_atomic_");
+                Mods { offset: a.offset, glc: rmw && dst.is_some(), dlc: !rmw, ..Mods::default() }
+            }
             Family::Global | Family::Flat => Mods { offset: a.offset, glc: atomic && dst.is_some(), ..Mods::default() },
             _ => Mods { offset: a.offset, ..Mods::default() },
         };
@@ -262,12 +271,35 @@ impl Isel<'_> {
 
     /// Everything the wave did to memory before is done and visible.
     fn release(&mut self) {
+        if self.gfx942() {
+            // The write-back is in order with the stores; GFX9 counts both in `vmcnt`.
+            self.f.emit_on(Arch::Gfx942, "buffer_wbl2", &[], &[]).m.dlc = true;
+            self.wait(WAIT_VM & WAIT_LGKM);
+            return;
+        }
         self.wait(WAIT_VM & WAIT_LGKM);
         self.wait_stores();
     }
 
+    /// [`Self::release`] before an atomic access to `space`. On GFX942 the waves of a group
+    /// share one cache, which keeps their device memory accesses in order: at group scope only
+    /// group memory is waited for.
+    fn release_to(&mut self, space: MemSpace) {
+        if self.gfx942() && space == MemSpace::Group {
+            self.wait(WAIT_LGKM);
+        } else {
+            self.release();
+        }
+    }
+
     /// What other threads of the group (`agent`: of the device) released can be read.
     fn invalidate(&mut self, agent: bool) {
+        if self.gfx942() {
+            if agent {
+                self.f.emit_on(Arch::Gfx942, "buffer_inv", &[], &[]).m.dlc = true;
+            }
+            return;
+        }
         if self.gfx12() {
             self.f.emit("global_inv", &[], &[]).m.scope = if agent { SCOPE_DEV } else { SCOPE_SE };
             return;
@@ -298,7 +330,12 @@ impl Isel<'_> {
         if order == 0 {
             return;
         }
-        self.release();
+        if order == 1 && self.gfx942() {
+            // An acquire has nothing to write back.
+            self.wait(WAIT_VM & WAIT_LGKM);
+        } else {
+            self.release();
+        }
         if order != 2 {
             self.invalidate(true);
         }
@@ -307,7 +344,11 @@ impl Isel<'_> {
     /// `gpu.barrier`: the waves of the group meet, each with its memory accesses of the kinds
     /// named done, and what the others did visible.
     pub(super) fn barrier(&mut self, flags: u32) {
-        if flags & GpuOp::MEM_DEVICE != 0 {
+        if flags & GpuOp::MEM_DEVICE != 0 && self.gfx942() {
+            // Group scope: the group's waves share a cache that keeps their accesses to device
+            // memory in order, so as LLVM's, the barrier waits for group memory only.
+            self.wait(WAIT_LGKM);
+        } else if flags & GpuOp::MEM_DEVICE != 0 {
             self.release();
         } else if flags & GpuOp::MEM_GROUP != 0 {
             self.wait(WAIT_LGKM);
@@ -338,8 +379,11 @@ impl Isel<'_> {
         let (acquires, releases) = (matches!(order, 1 | 3 | 4), matches!(order, 2..=4));
         match node.op {
             Opcode::AtomicLoad => {
-                if order == 4 {
-                    self.release();
+                if order == 4 && self.gfx942() {
+                    // (A load writes nothing back: it waits, as LLVM's does.)
+                    self.wait(if space == MemSpace::Group { WAIT_LGKM } else { WAIT_VM & WAIT_LGKM });
+                } else if order == 4 {
+                    self.release_to(space);
                 }
                 let (kind, n) = self.kind(t, "atomically loading")?;
                 let kind = if kind.starts_with('b') { String::from(kind) } else { format!("u{kind}") };
@@ -353,7 +397,7 @@ impl Isel<'_> {
             }
             Opcode::AtomicStore => {
                 if releases {
-                    self.release();
+                    self.release_to(space);
                 }
                 let x = if node.has_inline_imm1() { Val::Imm(node.inline_imm1() as i128 as u128) } else { self.data(xv)? };
                 let (kind, n) = self.kind(if node.has_inline_imm1() { t } else { self.ty(xv) }, "atomically storing")?;
@@ -366,7 +410,7 @@ impl Isel<'_> {
                 let x = if node.has_inline_imm1() { Val::Imm(node.inline_imm1() as i128 as u128) } else { self.data(xv)? };
                 let (name, x) = self.rmw_name(v, node.subop & 15, t, x)?;
                 if releases {
-                    self.release();
+                    self.release_to(space);
                 }
                 let n = self.dwords(t)?;
                 let a = self.address(pv, 0)?;
@@ -404,7 +448,7 @@ impl Isel<'_> {
                 };
                 let (old, new) = (self.data(xv)?, self.data(self.func.aux_value(node))?);
                 if releases {
-                    self.release();
+                    self.release_to(space);
                 }
                 let a = self.address(pv, 0)?;
                 let r = self.vr(Class::V, n);

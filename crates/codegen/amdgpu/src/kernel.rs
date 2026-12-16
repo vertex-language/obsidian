@@ -180,7 +180,11 @@ impl Layout {
             return Err(err(format!("{group_size} bytes of group memory; amdgpu has 65536")));
         }
         Ok(Self {
-            arch: if proc.family == ir::AmdGpuFamily::Gfx12 { Arch::Gfx12 } else { Arch::Gfx11 },
+            arch: match proc.family {
+                ir::AmdGpuFamily::Gfx12 => Arch::Gfx12,
+                ir::AmdGpuFamily::Gfx94 => Arch::Gfx942,
+                _ => Arch::Gfx11,
+            },
             wg_read,
             user_sgpr_count,
             kernarg_ptr,
@@ -239,11 +243,11 @@ pub fn finish(
     usage: Usage,
     code_size: u32,
 ) -> Result<(KernelConfig, KernelMeta), AmdgpuError> {
-    let wave64 = features & ir::AmdGpuFeatures::WAVE64 != 0;
+    let wave64 = features & ir::AmdGpuFeatures::WAVE64 != 0 || proc.family.wave64_only();
     let cumode = features & ir::AmdGpuFeatures::CUMODE != 0;
     let mut c = KernelConfig::new(proc, wave64, cumode);
-    // In IEEE mode GFX11's `v_min` and `v_max` return a signaling NaN (quieted) instead of the
-    // other operand, and ours must return the number. GFX12 has no such mode.
+    // In IEEE mode GFX11's (and GFX9's) `v_min` and `v_max` return a signaling NaN (quieted)
+    // instead of the other operand, and ours must return the number. GFX12 has no such mode.
     c.ieee_mode = false;
     c.user_sgprs.kernarg_segment_ptr = lay.kernarg_ptr;
     c.user_sgpr_count = lay.user_sgpr_count;
@@ -269,7 +273,7 @@ pub fn finish(
         private_segment_fixed_size: lay.private_size,
         sgpr_count: usage.sgprs,
         vgpr_count: usage.vgprs,
-        agpr_count: None,
+        agpr_count: matches!(proc.family, ir::AmdGpuFamily::Gfx90a | ir::AmdGpuFamily::Gfx94).then_some(0),
         sgpr_spill_count: 0,
         vgpr_spill_count: 0,
         max_flat_workgroup_size: max_threads,

@@ -133,11 +133,12 @@ entry:
 fn group_memory_barrier_and_subgroup_sum() {
     let out = exec(SHIFT, "shift", &[floats(&[1.0, 2.0, 3.0, 4.0]), zeros(4)], line(4), line(4));
     assert_eq!(read_f32s(&out[1]), [12.0, 11.0, 14.0, 13.0]);
+    // (Two waves in wave32, one in wave64.)
     let a: Vec<f32> = (0..64).map(|i| i as f32).collect();
     let out = exec(SHIFT, "shift", &[floats(&a), zeros(64)], line(64), line(64));
     for (i, g) in read_f32s(&out[1]).iter().enumerate() {
-        let wave = (i / 32) * 32;
-        let sum: f32 = (wave..wave + 32).map(|k| k as f32).sum();
+        let wave = (i / lanes()) * lanes();
+        let sum: f32 = (wave..wave + lanes()).map(|k| k as f32).sum();
         assert_eq!(*g, (i ^ 1) as f32 + sum, "lane {i}");
     }
 }
@@ -437,7 +438,6 @@ body:
 
 #[test]
 fn every_wave_operation() {
-    const W: usize = 32;
     let int = |name: &str| format!("    %r# = i32.gpu.{name}");
     let float = |name: &str| format!("    %f# = f32.gpu.{name} %fx\n    %r# = i32.from_float.trunc_s %f#");
     let mask = |name: &str| format!("    %b# = gpu.{name} %c\n    %r# = i32.trunc %b#");
@@ -446,7 +446,7 @@ fn every_wave_operation() {
     type Want = fn(usize, &[i32], &[bool], u32) -> i32;
     const ID: fn(usize) -> usize = |l| l & !3;
     fn lanes(a: &[bool]) -> impl Iterator<Item = usize> + '_ {
-        (0..W).filter(|&l| a[l])
+        (0..a.len()).filter(|&l| a[l])
     }
     fn at(x: &[i32], a: &[bool], l: usize) -> i32 {
         if a[l] { x[l] } else { 0 }
@@ -455,11 +455,11 @@ fn every_wave_operation() {
         x & 1 != 1
     }
     let cases: Vec<(String, Want)> = vec![
-        (int("shuffle %x, %k"), |_, x, a, k| at(x, a, k as usize & 31)),
-        (int("shuffle %x, %x"), |l, x, a, _| at(x, a, x[l] as usize & 31)),
-        (int("shuffle.xor %x, %k"), |l, x, a, k| at(x, a, (l ^ k as usize) & 31)),
+        (int("shuffle %x, %k"), |_, x, a, k| at(x, a, k as usize & (x.len() - 1))),
+        (int("shuffle %x, %x"), |l, x, a, _| at(x, a, x[l] as usize & (x.len() - 1))),
+        (int("shuffle.xor %x, %k"), |l, x, a, k| at(x, a, (l ^ k as usize) & (x.len() - 1))),
         (int("shuffle.up %x, %k"), |l, x, a, k| if l >= k as usize { at(x, a, l - k as usize) } else { x[l] }),
-        (int("shuffle.down %x, %k"), |l, x, a, k| if l + (k as usize) < W { at(x, a, l + k as usize) } else { x[l] }),
+        (int("shuffle.down %x, %k"), |l, x, a, k| if l + (k as usize) < x.len() { at(x, a, l + k as usize) } else { x[l] }),
         (int("broadcast_first %x"), |_, x, a, _| x[lanes(a).next().unwrap()]),
         (int("quad.shuffle %x, %k"), |l, x, a, k| at(x, a, ID(l) | k as usize & 3)),
         (int("quad.shuffle.xor %x, %k"), |l, x, a, k| at(x, a, l ^ (k as usize & 3))),
@@ -480,7 +480,7 @@ fn every_wave_operation() {
         (float("reduce.max"), |_, x, a, _| lanes(a).map(|l| x[l]).max().unwrap()),
         (float("quad.reduce.max"), |l, x, a, _| lanes(a).filter(|&m| ID(m) == ID(l)).map(|l| x[l]).max().unwrap()),
         (float("scan.excl.add"), |l, x, a, _| lanes(a).filter(|&m| m < l).map(|l| x[l]).sum()),
-        (mask("ballot"), |_, x, a, _| lanes(a).filter(|&l| even(x[l])).map(|l| 1 << l).sum::<u32>() as i32),
+        (mask("ballot"), |_, x, a, _| lanes(a).filter(|&l| even(x[l])).map(|l| 1u64 << l).sum::<u64>() as i32),
         (bit("any"), |_, x, a, _| lanes(a).any(|l| even(x[l])) as i32),
         (bit("all"), |_, x, a, _| lanes(a).all(|l| even(x[l])) as i32),
         (mask("quad.ballot"), |l, x, a, _| lanes(a).filter(|&m| ID(m) == ID(l) && even(x[m])).map(|m| 1 << (m & 3)).sum()),
@@ -489,7 +489,7 @@ fn every_wave_operation() {
         (String::from("    %b# = gpu.is_first\n    %r# = i32.ext.u %b#"), |l, _, a, _| (lanes(a).next() == Some(l)) as i32),
         (String::from("    %r# = gpu.quad_lane_id"), |l, _, _, _| (l & 3) as i32),
         (String::from("    %r# = gpu.subgroups"), |_, _, _, _| 1),
-        (String::from("    %r# = gpu.grid_size.x"), |_, _, _, _| 32),
+        (String::from("    %r# = gpu.grid_size.x"), |_, x, _, _| x.len() as i32),
     ];
     let src = wave_kernel(&cases.iter().map(|c| c.0.clone()).collect::<Vec<_>>());
     let mut seed = 12345u32;
@@ -497,19 +497,20 @@ fn every_wave_operation() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         seed >> 8
     };
+    let w = super::lanes();
     for round in 0..6u32 {
-        let x: Vec<i32> = (0..W).map(|_| random() as i32 % 2000 - 1000).map(|v| if round == 5 { v & !1 } else { v }).collect();
-        let mut a: Vec<bool> = (0..W).map(|_| round == 0 || random() % 3 != 0).collect();
+        let x: Vec<i32> = (0..w).map(|_| random() as i32 % 2000 - 1000).map(|v| if round == 5 { v & !1 } else { v }).collect();
+        let mut a: Vec<bool> = (0..w).map(|_| round == 0 || random() % 3 != 0).collect();
         if round == 1 {
             a.fill(false);
         }
-        a[random() as usize % W] = true;
+        a[random() as usize % w] = true;
         let k = [0, 1, 2, 5, 17, 31][round as usize];
-        let input: Vec<u32> = (0..W).flat_map(|l| [x[l] as u32, a[l] as u32]).collect();
+        let input: Vec<u32> = (0..w).flat_map(|l| [x[l] as u32, a[l] as u32]).collect();
         let n = cases.len() + 1;
-        let out = exec(&src, "k", &[ints(&input), zeros(W * n), val(k)], line(32), line(32));
+        let out = exec(&src, "k", &[ints(&input), zeros(w * n), val(k)], line(w as u32), line(w as u32));
         let got = read_u32s(&out[1]);
-        for l in 0..W {
+        for l in 0..w {
             assert_eq!(got[l * n + n - 1] as i32, x[l] * x[l], "round {round}, lane {l}: a register of the outer code");
             for (j, (text, want)) in cases.iter().enumerate().filter(|_| a[l]) {
                 assert_eq!(got[l * n + j] as i32, want(l, &x, &a, k), "round {round}, lane {l}, k = {k}: {text}");
@@ -547,9 +548,10 @@ entry:
 #[test]
 fn broadcast_and_subgroup_ids() {
     let out = exec(BROADCAST, "k", &[zeros(80), val(11)], line(80), line(80));
+    let l = lanes() as u32;
     for (i, &x) in read_u32s(&out[0]).iter().enumerate() {
-        let w = i as u32 / 32;
-        assert_eq!(x, 7 * (2 * 32 * w + 16) + ((w * 3) << 16), "thread {i}");
+        let w = i as u32 / l;
+        assert_eq!(x, 7 * (2 * l * w + 16) + ((w * 80u32.div_ceil(l)) << 16), "thread {i}");
     }
 }
 
@@ -570,8 +572,8 @@ entry:
     i32.store %gflag, %zero
     gpu.barrier group
     %four = i32.const 4
-    %thirtyone = i32.const 31
-    %lane = i32.and %i, %thirtyone
+    %last = i32.const {last}
+    %lane = i32.and %i, %last
     %off = i32.mul %lane, %four
     %off64 = i64.ext.u %off
     %p = ptr.add %data, %off64
@@ -602,14 +604,18 @@ done:
     ret
 }}
 ",
-        fences[0], fences[1]
+        fences[0],
+        fences[1],
+        last = lanes() - 1
     )
 }
 
 #[test]
 fn release_and_acquire_order_memory() {
-    let want: Vec<u32> = (100..132).collect();
-    let run = |src: &str| read_u32s(&exec(src, "k", &[zeros(32), zeros(1), zeros(32)], line(64), line(64))[2]);
+    // Two waves: the first writes, the second reads.
+    let l = lanes();
+    let want: Vec<u32> = (100..100 + l as u32).collect();
+    let run = |src: &str| read_u32s(&exec(src, "k", &[zeros(l), zeros(1), zeros(l)], line(2 * l as u32), line(2 * l as u32))[2]);
     let (rel, acq) = ("i32.atomic.store.release", "i32.atomic.load.acquire");
     let (rlx, rlxl) = ("i32.atomic.store.relaxed", "i32.atomic.load.relaxed");
     for flag in ["%dflag", "%gflag"] {
@@ -617,9 +623,10 @@ fn release_and_acquire_order_memory() {
         assert_eq!(run(&message("i32.atomic.store.seqcst", "i32.atomic.load.seqcst", ["", ""], flag)), want, "seqcst on {flag}");
         assert_eq!(run(&message(rlx, rlxl, ["mem.fence.release", "mem.fence.acquire"], flag)), want, "fences on {flag}");
         // The simulator's memory is weak enough to tell: without the order, old values.
-        // (A GPU may still get it right.)
+        // (A GPU may still get it right. On GFX942 the waves of a group share a cache that
+        // keeps their accesses in order, so it does.)
         let relaxed = run(&message(rlx, rlxl, ["", ""], flag));
-        assert!(jobs::on_hardware() || relaxed != want, "relaxed on {flag}");
+        assert!(jobs::on_hardware() || lanes() == 64 || relaxed != want, "relaxed on {flag}");
     }
 }
 
@@ -634,8 +641,8 @@ entry:
     %off = i32.mul %i, %four
     %off64 = i64.ext.u %off
     %p = ptr.add %data, %off64
-    %c32 = i32.const 32
-    %j = i32.xor %i, %c32
+    %wave = i32.const {lanes}
+    %j = i32.xor %i, %wave
     %joff = i32.mul %j, %four
     %joff64 = i64.ext.u %joff
     %pj = ptr.add %data, %joff64
@@ -649,18 +656,21 @@ entry:
     i32.store %q, %y
     ret
 }}
-"
+",
+        lanes = lanes()
     )
 }
 
 #[test]
 fn barriers_order_the_memory_they_name() {
-    let run = |b: &str| read_u32s(&exec(&exchange(b), "k", &[zeros(64), zeros(64)], line(64), line(64))[1]);
-    let want: Vec<u32> = (0..64).map(|i| i ^ 32).collect();
+    let n = 2 * lanes();
+    let run = |b: &str| read_u32s(&exec(&exchange(b), "k", &[zeros(n), zeros(n)], line(n as u32), line(n as u32))[1]);
+    let want: Vec<u32> = (0..n as u32).map(|i| i ^ lanes() as u32).collect();
     assert_eq!(run("gpu.barrier device"), want);
     assert_eq!(run("gpu.barrier device, group"), want);
+    // (On GFX942 the group's waves share a cache that keeps their accesses in order.)
     let group = run("gpu.barrier group");
-    assert!(jobs::on_hardware() || group != want);
+    assert!(jobs::on_hardware() || lanes() == 64 || group != want);
 }
 
 /// Every read-modify-write, in each kind of memory, by one thread.

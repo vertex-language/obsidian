@@ -40,11 +40,15 @@ fn sequences(asm: &str) -> BTreeMap<String, String> {
                 waits.clear();
             }
             let op = l.split_whitespace().next().unwrap();
-            let how: String = l.split(' ').filter(|w| *w == "glc" || w.contains("th:") || w.contains("scope:")).map(|w| format!(" {w}")).collect();
+            let how: String = l.split(' ').filter(|w| matches!(*w, "glc" | "sc0" | "sc1" | "nt") || w.contains("th:") || w.contains("scope:")).map(|w| format!(" {w}")).collect();
             ops.push(String::from(op) + &how);
             if op == "s_endpgm" {
                 // First come three accesses to have something pending, in whatever order.
-                let mut setup = vec!["ds_store_b32", "global_load_b32", "global_store_b32"];
+                let mut setup = if ops.iter().any(|o| o == "ds_write_b32") {
+                    vec!["ds_write_b32", "global_load_dword", "global_store_dword"]
+                } else {
+                    vec!["ds_store_b32", "global_load_b32", "global_store_b32"]
+                };
                 let n = ops.iter().position(|o| {
                     setup.retain(|s| s != o);
                     setup.is_empty()
@@ -62,6 +66,7 @@ fn orders_match_llc() {
     each_cpu(|cpu| {
         compare(match cpu {
             "gfx1100" => include_str!("../../tests_data/orders.s"),
+            "gfx942" => include_str!("../../tests_data/orders_gfx942.s"),
             _ => include_str!("../../tests_data/orders_gfx12.s"),
         })
     });

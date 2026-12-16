@@ -32,10 +32,13 @@ std::thread_local! {
     static CPU: core::cell::Cell<&'static str> = const { core::cell::Cell::new("gfx1100") };
 }
 
-/// Runs `f` for a GFX11 and a GFX12 processor (or for the one `OBSIDIAN_AMDGPU_CPU` names).
+/// Runs `f` for a GFX11 and a GFX12 processor (or for the one `OBSIDIAN_AMDGPU_CPU` names,
+/// which may also be `gfx942`).
 pub(super) fn each_cpu<T>(mut f: impl FnMut(&'static str) -> T) -> Vec<T> {
     let only = std::env::var("OBSIDIAN_AMDGPU_CPU").ok();
-    let cpus = ["gfx1100", "gfx1201"].into_iter().filter(|c| only.as_deref().is_none_or(|o| o == *c));
+    let cpus = ["gfx1100", "gfx1201", "gfx942"]
+        .into_iter()
+        .filter(|c| only.as_deref().map_or(*c != "gfx942", |o| o == *c));
     let out: Vec<T> = cpus
         .map(|cpu| {
             let before = CPU.replace(cpu);
@@ -44,8 +47,13 @@ pub(super) fn each_cpu<T>(mut f: impl FnMut(&'static str) -> T) -> Vec<T> {
             x
         })
         .collect();
-    assert!(!out.is_empty(), "OBSIDIAN_AMDGPU_CPU is neither gfx1100 nor gfx1201");
+    assert!(!out.is_empty(), "OBSIDIAN_AMDGPU_CPU is not gfx1100, gfx1201 or gfx942");
     out
+}
+
+/// The lanes of a wave: 64 when the tests run for `gfx942` (which runs alone), else 32.
+pub(super) fn lanes() -> usize {
+    if std::env::var("OBSIDIAN_AMDGPU_CPU").as_deref() == Ok("gfx942") { 64 } else { 32 }
 }
 
 /// With `OBSIDIAN_AMDGPU_GENERIC` set, [`module`] compiles for the generic target of the
@@ -59,6 +67,7 @@ pub(super) fn module(body: &str) -> Module {
     let target = match (CPU.get(), generic()) {
         ("gfx1100", true) => "gpu=gfx11-generic, co=6",
         ("gfx1201", true) => "gpu=gfx12-generic, co=6",
+        ("gfx942", true) => "gpu=gfx9-4-generic, co=6",
         (cpu, _) => &format!("gpu={cpu}, co=5"),
     };
     let text = format!("module @k\ntarget arch=amdgpu, os=amdhsa, abi=none, {target}\n\n{body}");

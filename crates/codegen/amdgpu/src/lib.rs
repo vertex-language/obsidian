@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod data;
 pub mod emit;
 pub mod flow;
+pub mod gfx9;
 pub mod isel;
 pub mod kernel;
 pub mod mir;
@@ -23,6 +24,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use obsidian_ir as ir;
+use obsidian_isa_amdgpu::Arch;
 
 pub use obsidian_gpu::{KernelReflection, ParamKind, ParamReflection};
 
@@ -102,12 +104,13 @@ pub fn lower_module(m: &ir::Module, opts: &AmdgpuOptions) -> Result<Lowered, Amd
         return Err(AmdgpuError::new(format!("target arch is {}, not amdgpu", target.arch.as_str())));
     };
     let gfx12 = proc.family == ir::AmdGpuFamily::Gfx12;
-    if proc.family != ir::AmdGpuFamily::Gfx11 && !gfx12 {
-        return Err(AmdgpuError::new(format!("{} is not supported yet (GFX11 and GFX12 only)", proc.name)));
+    let gfx942 = proc.family == ir::AmdGpuFamily::Gfx94;
+    if proc.family != ir::AmdGpuFamily::Gfx11 && !gfx12 && !gfx942 {
+        return Err(AmdgpuError::new(format!("{} is not supported yet (GFX11, GFX12 and GFX94 only)", proc.name)));
     }
-    let wave64 = target.features & ir::AmdGpuFeatures::WAVE64 != 0;
-    if wave64 {
-        return Err(AmdgpuError::new("wave64 is not supported yet"));
+    let wave64 = target.features & ir::AmdGpuFeatures::WAVE64 != 0 || proc.family.wave64_only();
+    if wave64 && !gfx942 {
+        return Err(AmdgpuError::new("wave64 is not supported yet on GFX11 and GFX12"));
     }
     // Kernels with everything they call inlined.
     let prepared = prepare::prepare(m, opts.fast_math)?;
@@ -132,19 +135,28 @@ pub fn lower_module(m: &ir::Module, opts: &AmdgpuOptions) -> Result<Lowered, Amd
         });
         let mut mf = isel::Isel::new(func, fi, div, &prepared.traps[fi], &spaces, wave64, &lay, &consts, opts.fast_math).run()?;
         mir::remove_dead(&mut mf);
-        mir::legalize(&mut mf);
-        let assign = regalloc::allocate(&mf, 128, &func.name)?;
+        if gfx942 {
+            gfx9::translate(&mut mf).map_err(|e| AmdgpuError::in_func(&func.name, e))?;
+        }
+        mir::legalize(&mut mf, lay.arch);
+        let assign = regalloc::allocate(&mf, 128, lay.arch, &func.name)?;
         let items = emit::lower(&mf, &assign, lay.arch);
         let items = emit::insert_waits(items, mf.labels, lay.arch);
-        let items = if gfx12 { emit::insert_sgpr_waits(items, mf.labels) } else { emit::insert_trans_waits(items) };
+        let items = match lay.arch {
+            Arch::Gfx12 => emit::insert_sgpr_waits(items, mf.labels),
+            Arch::Gfx11 => emit::insert_trans_waits(items),
+            Arch::Gfx942 => gfx9::insert_nops(items),
+        };
         let (code, mut refs) = emit::assemble(&items, &func.name)?;
         if !asm.is_empty() {
             asm.push('\n');
         }
         asm.push_str(&emit::text(&items, k, &func.name, &m.symbols));
-        // Kernels start on 256-byte boundaries, as LLVM aligns them.
+        // Kernels start on 256-byte boundaries, as LLVM aligns them, after `s_code_end` (`s_nop`
+        // on GFX9, which has no `s_code_end`).
+        let pad: u32 = if gfx942 { 0xbf80_0000 } else { 0xbf9f_0000 };
         while text.len() % 256 != 0 {
-            text.extend_from_slice(&0xbf9f_0000u32.to_le_bytes());
+            text.extend_from_slice(&pad.to_le_bytes());
         }
         let entry = text.len() as u32;
         text.extend_from_slice(&code);

@@ -9,6 +9,7 @@ use crate::*;
 
 const GFX11: &str = include_str!("../tests_data/gfx11_goldens.txt");
 const GFX12: &str = include_str!("../tests_data/gfx12_goldens.txt");
+const GFX942: &str = include_str!("../tests_data/gfx942_goldens.txt");
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -21,7 +22,11 @@ struct Golden<'a> {
 }
 
 fn goldens(arch: Arch) -> impl Iterator<Item = Golden<'static>> {
-    let text = if arch == Arch::Gfx11 { GFX11 } else { GFX12 };
+    let text = match arch {
+        Arch::Gfx11 => GFX11,
+        Arch::Gfx12 => GFX12,
+        Arch::Gfx942 => GFX942,
+    };
     text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(|l| {
         let mut f = l.split('\t');
         Golden { wave: f.next().unwrap(), printed: f.next().unwrap(), bytes: f.next().unwrap() }
@@ -74,7 +79,7 @@ fn check_goldens(arch: Arch) -> (usize, usize, Vec<&'static str>, String) {
         failures.len(),
         uncovered.len(),
         Op::all(arch).count(),
-        failures.iter().take(60).cloned().collect::<Vec<_>>().join("\n"),
+        failures.iter().take(if arch == Arch::Gfx942 { 4000 } else { 60 }).cloned().collect::<Vec<_>>().join("\n"),
         skipped.iter().take(40).cloned().collect::<Vec<_>>().join("\n"),
         uncovered.join(" "),
     );
@@ -87,6 +92,13 @@ fn gfx12_goldens_encode_print_and_parse() {
     let (passed, skipped, uncovered, report) = check_goldens(Arch::Gfx12);
     assert_eq!(uncovered, ["s_sendmsg_rtn_b32", "s_sendmsg_rtn_b64", "s_setreg_b32", "s_setreg_imm32_b32"], "{report}");
     assert!(passed >= 9000 && skipped <= 80, "{report}");
+}
+
+#[test]
+fn gfx942_goldens_encode_print_and_parse() {
+    let (passed, skipped, uncovered, report) = check_goldens(Arch::Gfx942);
+    let _ = &report;
+    assert!(passed >= 8500 && skipped <= 100 && uncovered.len() <= 10, "{report}");
 }
 
 #[test]

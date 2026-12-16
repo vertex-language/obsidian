@@ -93,10 +93,12 @@ impl Inst {
     /// How many leading operands are destinations.
     pub fn num_dsts(&self) -> usize {
         let name = self.op.name();
+        let gfx9 = self.op.arch().is_gfx9();
         match self.op.fmt() {
             Fmt::Vop3b => 2,
-            Fmt::Vop2 if is_carry(name) => 2,
-            Fmt::Vopc if is_cmpx(name) => 0,
+            Fmt::Vop2 if is_carry(name) || is_carry_out(name) => 2,
+            // GFX9's `v_cmpx_*` write the mask to their destination too.
+            Fmt::Vopc if is_cmpx(name) && !gfx9 => 0,
             Fmt::Vop1 if self.num_ops() == 0 => 0,
             Fmt::Vop1 | Fmt::Vop2 | Fmt::Vopc | Fmt::Vop3 | Fmt::Vop3p => 1,
             _ => 0,
@@ -104,9 +106,16 @@ impl Inst {
     }
 }
 
-/// VOP2 instructions that write and read a carry in VCC (`v_add_co_ci_u32`).
+/// VOP2 instructions that write and read a carry in VCC (`v_add_co_ci_u32`; GFX9's
+/// `v_addc_co_u32`).
 pub(crate) fn is_carry(name: &str) -> bool {
-    matches!(name, "v_add_co_ci_u32" | "v_sub_co_ci_u32" | "v_subrev_co_ci_u32")
+    matches!(name, "v_add_co_ci_u32" | "v_sub_co_ci_u32" | "v_subrev_co_ci_u32" | "v_addc_co_u32" | "v_subb_co_u32" | "v_subbrev_co_u32")
+}
+
+/// GFX9 VOP2 instructions that write a carry to VCC and read none (`v_add_co_u32_e32 v1, vcc,
+/// v2, v3`). GFX11's are VOP3 only.
+pub(crate) fn is_carry_out(name: &str) -> bool {
+    matches!(name, "v_add_co_u32" | "v_sub_co_u32" | "v_subrev_co_u32")
 }
 
 /// `v_cmpx_*`: compare into EXEC, with no destination operand.
@@ -116,12 +125,12 @@ pub(crate) fn is_cmpx(name: &str) -> bool {
 
 /// VOP2 with a literal between the sources (`v_fmamk_f32 vdst, src0, K, vsrc1`).
 pub(crate) fn is_madmk(name: &str) -> bool {
-    name.starts_with("v_fmamk_")
+    name.starts_with("v_fmamk_") || name.starts_with("v_madmk_")
 }
 
 /// VOP2 with a literal last (`v_fmaak_f32 vdst, src0, vsrc1, K`).
 pub(crate) fn is_madak(name: &str) -> bool {
-    name.starts_with("v_fmaak_")
+    name.starts_with("v_fmaak_") || name.starts_with("v_madak_")
 }
 
 /// VOP2 that reads VCC as an implicit mask in its 32-bit form.

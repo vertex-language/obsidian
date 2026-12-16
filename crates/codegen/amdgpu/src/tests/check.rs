@@ -8,10 +8,12 @@
 //!   differently from the inserter: per register, the fewest vector loads issued after its
 //!   load on any path);
 //! - **the constant bus:** a VALU instruction reads at most two scalar values (SGPRs, VCC,
-//!   EXEC, literals), with at most one literal; a SALU instruction has at most one literal;
+//!   EXEC, literals; one on GFX942), with at most one literal; a SALU instruction has at most
+//!   one literal;
 //! - **register bounds:** every register is below the counts in the descriptor and the
 //!   metadata;
 //! - **tuple alignment:** SGPR pairs start at even registers, quads at multiples of four;
+//!   GFX942's VGPR tuples at even registers;
 //! - **EXEC:** lanes come back into EXEC only from a register that holds, on every path, an
 //!   EXEC saved earlier or an entry mask (lanes collected with `s_or` since it was set to 0);
 //! - **GFX11 hazards:** a vector instruction reads a transcendental's result only after five vector
@@ -63,7 +65,11 @@ fn is_valu(op: &str) -> bool {
 /// How many leading operands an instruction writes.
 pub fn ndefs(i: &SInst) -> usize {
     let op = i.op.as_str();
-    if op.starts_with("v_cmpx_") || op.starts_with("s_wait") || op.starts_with("s_barrier") || op.starts_with("s_cmp") || op.starts_with("s_cbranch") || op == "s_branch" || op == "s_endpgm" {
+    if op.starts_with("v_cmpx_") {
+        // (GFX942's write an SGPR pair too.)
+        return usize::from(i.ops.len() == 3);
+    }
+    if op.starts_with("s_wait") || op.starts_with("s_barrier") || op.starts_with("s_cmp") || op.starts_with("s_cbranch") || op == "s_branch" || op == "s_endpgm" {
         return 0;
     }
     if let Some((_, rest)) = memory_op(op) {
@@ -236,7 +242,10 @@ impl State {
 pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<String> {
     let mut errs = Vec::new();
     let n = p.insts.len();
-    let vgpr_limit = ((kd.compute_pgm_rsrc1 & 0x3f) as usize + 1) * 8;
+    let gfx942 = p.arch == Arch::Gfx942;
+    // GFX942: the VGPRs before the accumulation registers.
+    let vgpr_limit = if gfx942 { ((kd.compute_pgm_rsrc3 & 0x3f) as usize + 1) * 4 } else { ((kd.compute_pgm_rsrc1 & 0x3f) as usize + 1) * 8 };
+    let sgpr_end = if gfx942 { 102 } else { 106 };
     let mut max_v = 0usize;
     let mut max_s = 0usize;
     let mut vcc_used = false;
@@ -251,14 +260,17 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
                     if (c == 2 && r % 2 != 0) || (c >= 4 && r % 4 != 0) {
                         errs.push(format!("{}: misaligned SGPR tuple s[{r}:{}]", i.text, r + c - 1));
                     }
-                    if r + c > 106 {
-                        errs.push(format!("{}: SGPR past s105", i.text));
+                    if r + c > sgpr_end {
+                        errs.push(format!("{}: SGPR past s{}", i.text, sgpr_end - 1));
                     }
                 }
                 Tok::V(r, c) => {
                     // `v_mad_u64_u32`'s addend reads a pair whose high dword may be garbage,
                     // but it still must be an allocated register.
                     max_v = max_v.max(r + c);
+                    if gfx942 && c >= 2 && r % 2 != 0 {
+                        errs.push(format!("{}: misaligned VGPR tuple v[{r}:{}]", i.text, r + c - 1));
+                    }
                 }
                 Tok::VccLo | Tok::Vcc => vcc_used = true,
                 _ => {}
@@ -307,7 +319,7 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
         if lits.len() > 1 {
             errs.push(format!("{}: {} literals", i.text, lits.len()));
         }
-        if is_valu(op) && op != "v_readfirstlane_b32" && op != "v_readlane_b32" && scalars.len() + lits.len() > 2 {
+        if is_valu(op) && op != "v_readfirstlane_b32" && op != "v_readlane_b32" && scalars.len() + lits.len() > if gfx942 { 1 } else { 2 } {
             errs.push(format!("{}: {} scalar values on the constant bus", i.text, scalars.len() + lits.len()));
         }
         if ["v_permlane", "v_dual_"].iter().any(|t| op.starts_with(t)) {
@@ -320,7 +332,7 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
     if max_v as u32 > meta.vgpr_count {
         errs.push(format!("v{} used; the metadata says {} VGPRs", max_v - 1, meta.vgpr_count));
     }
-    let s_need = max_s as u32 + if vcc_used { 2 } else { 0 };
+    let s_need = max_s as u32 + if gfx942 { 6 } else if vcc_used { 2 } else { 0 };
     if s_need > meta.sgpr_count {
         errs.push(format!("{s_need} SGPRs used (with VCC); the metadata says {}", meta.sgpr_count));
     }
@@ -381,7 +393,9 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
             let family = memory_op(op).map_or("", |f| f.0);
             let vmem_load = matches!(family, "global" | "flat" | "scratch") && d == 1;
             let ds_load = matches!(family, "ds" | "flat") && d == 1;
-            if vmem_load {
+            // (GFX942 counts its stores, atomics and cache operations there too.)
+            let vmem_other = gfx942 && (matches!(family, "global" | "flat" | "scratch") || matches!(op, "buffer_inv" | "buffer_wbl2"));
+            if vmem_load || vmem_other {
                 for r in st.vm.iter_mut().flatten() {
                     *r += 1;
                 }
@@ -409,10 +423,10 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
                 }
             }
             let is_exec = |k: usize| i.ops.get(k).is_some_and(|t| matches!(t, Tok::ExecLo | Tok::Exec));
-            let sgpr = |k: usize| if let Some(Tok::S(r, 1)) = i.ops.get(k) { Some(*r) } else { None };
+            let sgpr = |k: usize| if let Some(Tok::S(r, 1 | 2)) = i.ops.get(k) { Some(*r) } else { None };
             let held = |k: usize| sgpr(k).map_or(Holds::Other, |r| st.holds[r]);
             if is_exec(0) {
-                let ok = match op.trim_end_matches("_b32") {
+                let ok = match op.trim_end_matches("_b32").trim_end_matches("_b64") {
                     "s_or" => is_exec(1) && held(2) == Holds::Saved,
                     // The other side's lanes, or fewer of the active ones.
                     "s_and_not1" | "s_andn2" => is_exec(1) || is_exec(2) && held(1) == Holds::Saved,
@@ -424,7 +438,7 @@ pub fn check(p: &Program, kd: &KernelDescriptor, meta: &KernelMeta) -> Vec<Strin
                     msgs.push(format!("{}: takes EXEC from a register that does not hold a saved mask", i.text));
                 }
             }
-            let now = match (op.trim_end_matches("_b32"), sgpr(0)) {
+            let now = match (op.trim_end_matches("_b32").trim_end_matches("_b64"), sgpr(0)) {
                 ("s_and_saveexec" | "s_or_saveexec", _) => Holds::Saved,
                 ("s_mov", _) if is_exec(1) => Holds::Saved,
                 ("s_mov", _) if i.ops.get(1) == Some(&Tok::Int(0)) => Holds::Entry,

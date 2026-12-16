@@ -219,10 +219,13 @@ fn private_and_group_memory_run() {
 #[test]
 fn wide_moves_are_16_bytes() {
     each_cpu(|cpu| {
+        let gfx942 = cpu == "gfx942";
+        let (load, store) = if gfx942 { ("global_load_dwordx4", "global_store_dwordx4") } else { ("global_load_b128", "global_store_b128") };
         let var = build(VARIABLE).asm;
-        assert!(var.contains("global_load_b128") && var.contains("global_store_b128"), "{cpu}\n{var}");
+        assert!(var.contains(load) && var.contains(store), "{cpu}\n{var}");
         let local = build(LOCAL).asm;
-        for i in ["scratch_store_b128", "ds_store_b128", "ds_load_b128"] {
+        let names = if gfx942 { ["scratch_store_dwordx4", "ds_write_b128", "ds_read_b128"] } else { ["scratch_store_b128", "ds_store_b128", "ds_load_b128"] };
+        for i in names {
             assert!(local.contains(i), "{cpu}: no {i}\n{local}");
         }
     });

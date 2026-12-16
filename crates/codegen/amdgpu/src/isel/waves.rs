@@ -5,7 +5,7 @@
 //!   lane it reads. A lane that is not active reads as 0.
 //! - **Reductions and scans** run on the whole wave, with EXEC all ones, the lanes that are
 //!   not active taking part with the operation's identity: a butterfly for a reduction, a
-//!   ladder of shifts by 1, 2, 4, 8 and 16 lanes for a scan. Their results are copied out
+//!   ladder of shifts by 1, 2, 4, 8 and 16 lanes (and 32 in wave64) for a scan. Their results are copied out
 //!   after EXEC is back, so that they change no register of a lane that is not there.
 
 use alloc::format;
@@ -117,6 +117,14 @@ impl Isel<'_> {
             }
             // The lanes of a wave run in step, and see each other's memory accesses in order.
             G::SubgroupBarrier => return Ok(()),
+            G::Ballot if self.wave64 => {
+                let m = self.val(a0)?;
+                // The mask is the `i64`.
+                match self.active(m) {
+                    Val::Mask(t) => Self::whole(t, 2),
+                    x => x,
+                }
+            }
             G::Ballot => {
                 let m = self.val(a0)?;
                 let m = self.active(m);
@@ -142,6 +150,13 @@ impl Isel<'_> {
                     _ => x,
                 }
             }
+            G::IsFirst if self.wave64 => {
+                // 1 shifted to the lowest bit of EXEC.
+                let n = self.salu("s_ctz_i32_b64", &[self.exec()]);
+                let m = self.mask_reg();
+                self.f.emit("s_lshl_b64", &[self.o(Val::Mask(m))], &[int(1), self.o(n)]);
+                Val::Mask(m)
+            }
             G::IsFirst => {
                 // The lowest bit of EXEC.
                 let n = self.salu("s_sub_u32", &[int(0), self.exec()]);
@@ -157,7 +172,7 @@ impl Isel<'_> {
                 let (x, lane) = (self.val(a0)?, self.val(a1)?);
                 if self.is_v(x) {
                     let lane = match lane {
-                        Val::Imm(l) => Val::Imm(l & if self.wave64 { 63 } else { 31 }),
+                        Val::Imm(l) => Val::Imm(l & self.last_lane()),
                         _ => self.in_sgprs(lane, 1),
                     };
                     self.salu("v_readlane_b32", &[self.o(x), self.o(lane)])
@@ -176,13 +191,22 @@ impl Isel<'_> {
                 // `all`: no active lane of the quad is without it.
                 let votes = if op == G::QuadAll {
                     let m = self.lane_mask(x);
-                    self.salu("s_and_not1_b32", &[self.exec(), self.o(m)])
+                    let andn2 = self.b("s_and_not1");
+                    let t = self.mask_reg();
+                    self.f.emit(&andn2, &[self.o(Val::Mask(t))], &[self.exec(), self.o(m)]);
+                    Val::Mask(t)
                 } else {
                     self.active(x)
                 };
                 let lane = self.lane_id();
-                let shift = self.valu("v_and_b32", &[int(28), self.o(lane)]);
-                let q = self.valu("v_lshrrev_b32", &[self.o(shift), self.o(votes)]);
+                let shift = self.valu("v_and_b32", &[int(if self.wave64 { 60 } else { 28 }), self.o(lane)]);
+                let q = if self.wave64 {
+                    let w = self.vr(Class::V, 2);
+                    self.f.emit("v_lshrrev_b64", &[Self::dst(w, 2)], &[self.o(shift), self.o(votes)]);
+                    Val::R { r: w, lo: 0, n: 1 }
+                } else {
+                    self.valu("v_lshrrev_b32", &[self.o(shift), self.o(votes)])
+                };
                 let q = self.valu("v_and_b32", &[int(15), self.o(q)]);
                 if op == G::QuadBallot {
                     self.widen(v, q, 2, false)?
@@ -194,7 +218,8 @@ impl Isel<'_> {
                 }
             }
             G::ReduceAdd | G::ReduceMin | G::ReduceMax | G::ReduceMinS | G::ReduceMinU | G::ReduceMaxS | G::ReduceMaxU => {
-                let r = self.whole_wave(op, node.ty, a0, &[16, 8, 4, 2, 1])?;
+                let steps: &[u32] = if self.wave64 { &[32, 16, 8, 4, 2, 1] } else { &[16, 8, 4, 2, 1] };
+                let r = self.whole_wave(op, node.ty, a0, steps)?;
                 self.in_sgprs(r, 1)
             }
             G::QuadReduceAdd | G::QuadReduceMin | G::QuadReduceMax | G::QuadReduceMinS | G::QuadReduceMinU | G::QuadReduceMaxS
@@ -203,7 +228,8 @@ impl Isel<'_> {
                 self.valu("v_mov_b32", &[self.o(r)])
             }
             G::ScanInclAdd | G::ScanExclAdd => {
-                let r = self.whole_wave(op, node.ty, a0, &[1, 2, 4, 8, 16])?;
+                let steps: &[u32] = if self.wave64 { &[1, 2, 4, 8, 16, 32] } else { &[1, 2, 4, 8, 16] };
+                let r = self.whole_wave(op, node.ty, a0, steps)?;
                 self.valu("v_mov_b32", &[self.o(r)])
             }
             G::VertexId | G::InstanceId => {
@@ -217,7 +243,12 @@ impl Isel<'_> {
     /// The `i1` `x` as a mask with bits of active lanes only.
     fn active(&mut self, x: Val) -> Val {
         match x {
-            Val::Mask(_) => self.salu("s_and_b32", &[self.o(x), self.exec()]),
+            Val::Mask(_) => {
+                let (and, t) = (self.b("s_and"), self.mask_reg());
+                self.f.emit(&and, &[self.o(Val::Mask(t))], &[self.o(x), self.exec()]);
+                Val::Mask(t)
+            }
+            _ if self.wave64 => self.lane_mask(x),
             _ => {
                 let m = self.lane_mask(x);
                 Self::part(m, 0)
@@ -251,7 +282,7 @@ impl Isel<'_> {
                 let quad = matches!(op, G::QuadShuffleUp | G::QuadShuffleDown);
                 let up = matches!(op, G::ShuffleUp | G::QuadShuffleUp);
                 let l = lane(self);
-                let k = self.masked_amount(k, 31);
+                let k = self.masked_amount(k, self.last_lane() as u32);
                 let k = self.in_vgprs(k, 1);
                 let at = if quad { self.valu("v_and_b32", &[int(3), self.o(l)]) } else { l };
                 let m = self.mask_reg();
@@ -261,12 +292,17 @@ impl Isel<'_> {
                     self.valu("v_sub_nc_u32", &[self.o(l), self.o(k)])
                 } else {
                     let to = self.valu("v_add_nc_u32", &[self.o(at), self.o(k)]);
-                    self.f.emit("v_cmp_ge_u32", &[m], &[int(if quad { 3 } else { 31 }), self.o(to)]);
+                    self.f.emit("v_cmp_ge_u32", &[m], &[int(if quad { 3 } else { self.last_lane() as i64 }), self.o(to)]);
                     self.valu("v_add_nc_u32", &[self.o(l), self.o(k)])
                 };
                 self.valu("v_cndmask_b32", &[self.o(l), self.o(moved), m])
             }
         }
+    }
+
+    /// The highest lane number: 31 or 63.
+    fn last_lane(&self) -> u128 {
+        if self.wave64 { 63 } else { 31 }
     }
 
     fn masked_amount(&mut self, k: Val, mask: u32) -> Val {
@@ -280,7 +316,7 @@ impl Isel<'_> {
     /// `x` of lane `lane` (modulo the wave's size).
     fn read_lane(&mut self, x: Val, lane: Val) -> Val {
         let addr = match lane {
-            Val::Imm(l) => self.in_vgprs(Val::Imm((l & 31) * 4), 1),
+            Val::Imm(l) => self.in_vgprs(Val::Imm((l & self.last_lane()) * 4), 1),
             _ => self.valu("v_lshlrev_b32", &[int(2), self.o(lane)]),
         };
         let x = self.in_vgprs(x, 1);
@@ -321,7 +357,17 @@ impl Isel<'_> {
         let shifted = |me: &mut Self, acc: Val, k: u32, below: Opnd| {
             let from = me.valu("v_add_nc_u32", &[int(-4 * i64::from(k)), me.o(at)]);
             let y = me.valu("ds_bpermute_b32", &[me.o(from), me.o(acc)]);
-            let m = me.salu("s_mov_b32", &[Opnd::Phys(imm32(u32::MAX << k))]);
+            // The lanes `k` and up.
+            let m = if me.wave64 {
+                let m = me.vr(Class::S, 2);
+                let up = u64::MAX << k;
+                for (i, half) in [up as u32, (up >> 32) as u32].into_iter().enumerate() {
+                    me.f.emit("s_mov_b32", &[Opnd::Virt { r: m, lo: i as u8, n: 1 }], &[Opnd::Phys(imm32(half))]);
+                }
+                Val::Mask(m)
+            } else {
+                me.salu("s_mov_b32", &[Opnd::Phys(imm32(u32::MAX << k))])
+            };
             me.valu("v_cndmask_b32", &[below, me.o(y), me.o(m)])
         };
         if op == GpuOp::ScanExclAdd {

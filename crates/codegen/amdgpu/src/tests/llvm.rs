@@ -66,10 +66,16 @@ fn read_every_kernel(cpu: &str) {
         let dump = tool(&bin, "llvm-objdump", &["-d", &format!("-{mcpu}"), "-j", ".text", path]);
         assert!(!dump.contains("<unknown>"), "{dump}");
         let header = format!("<{name}>:");
+        let start = dump.lines().find(|x| x.ends_with(&header)).and_then(|x| u64::from_str_radix(x.split_whitespace().next()?, 16).ok()).unwrap_or(0);
         let theirs: Vec<String> = dump
             .lines()
             .skip_while(|x| !x.ends_with(&header))
             .skip(1)
+            // (Up to the kernel's end: what follows pads.)
+            .take_while(|x| {
+                let at = x.split("//").nth(1).and_then(|c| c.trim().split(':').next()).and_then(|h| u64::from_str_radix(h.trim(), 16).ok());
+                at.is_some_and(|a| a < start + u64::from(k.code_size))
+            })
             .map(|x| x.split("//").next().unwrap().trim())
             .take_while(|x| !x.is_empty() && *x != "s_code_end")
             .map(normal)
@@ -92,7 +98,8 @@ fn read_every_kernel(cpu: &str) {
         std::fs::write(&s, &l.asm).unwrap();
         let obj = dir.join(format!("{n}.o"));
         let bin_out = dir.join(format!("{n}.bin"));
-        tool(&bin, "llvm-mc", &["-triple=amdgcn-amd-amdhsa", mcpu, "-mattr=-real-true16", "-filetype=obj", s.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
+        let mattr = if cpu == "gfx942" { "-mattr=+xnack" } else { "-mattr=-real-true16" };
+        tool(&bin, "llvm-mc", &["-triple=amdgcn-amd-amdhsa", mcpu, mattr, "-filetype=obj", s.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
         tool(&bin, "llvm-objcopy", &["-O", "binary", "--only-section=.text", obj.to_str().unwrap(), bin_out.to_str().unwrap()]);
         let assembled = std::fs::read(&bin_out).unwrap();
         assert_eq!(assembled, code, "kernel {n}: llvm-mc's bytes differ from ours\n{}", l.asm);
@@ -104,17 +111,28 @@ fn read_every_kernel(cpu: &str) {
             format!(".sgpr_count:     {}", k.meta.sgpr_count),
             format!(".vgpr_count:     {}", k.meta.vgpr_count),
             format!(".kernarg_segment_size: {}", k.meta.kernarg_segment_size),
-            format!("amdhsa.target:   amdgcn-amd-amdhsa-unknown-{cpu}"),
+            format!("amdhsa.target:   amdgcn-amd-amdhsa-unknown-{}", l.proc),
         ] {
             assert!(ro.contains(&want), "kernel {n}: llvm-readobj lacks `{want}`:\n{ro}");
         }
         let kd = tool(&bin, "llvm-objdump", &["-d", &format!("-{mcpu}"), "-j", ".rodata", path]);
+        let gfx942 = cpu == "gfx942";
         let granule = k.meta.vgpr_count.max(1).div_ceil(8) * 8;
-        for want in [
-            format!(".amdhsa_next_free_vgpr {granule}"),
-            format!(".amdhsa_kernarg_size {}", k.meta.kernarg_segment_size),
-            String::from(".amdhsa_wavefront_size32 1"),
-        ] {
+        let wants = if gfx942 {
+            // The unified register file: accumulation registers after the VGPRs, rounded to 4.
+            [
+                format!(".amdhsa_accum_offset {}", k.meta.vgpr_count.max(1).div_ceil(4) * 4),
+                format!(".amdhsa_kernarg_size {}", k.meta.kernarg_segment_size),
+                format!(".amdhsa_next_free_sgpr {}", k.meta.sgpr_count.div_ceil(8) * 8),
+            ]
+        } else {
+            [
+                format!(".amdhsa_next_free_vgpr {granule}"),
+                format!(".amdhsa_kernarg_size {}", k.meta.kernarg_segment_size),
+                String::from(".amdhsa_wavefront_size32 1"),
+            ]
+        };
+        for want in wants {
             assert!(kd.contains(&want), "kernel {n}: the descriptor lacks `{want}`:\n{kd}");
         }
     }

@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod encode;
 mod gfx11_ops;
 mod gfx12_ops;
+mod gfx942_ops;
 pub mod inst;
 pub mod op;
 pub mod operand;
