@@ -24,7 +24,8 @@ fn usage() -> ! {
            aarch64-linux | aarch64-macos | aarch64-windows |\n\
            air64-macos13 | air64-macos14 | air64-macos15 | air64-macos26   (Apple GPU, .metallib)\n\
            nvptx64 | nvptx64-sm80 | nvptx64-sm90 | nvptx64-sm86-ptx7.1   (NVIDIA GPU, .ptx; default sm_75)\n\
-           amdgpu-gfx1100 | amdgpu-gfx1201 | amdgpu-gfx11-generic | amdgpu-gfx12-generic   (AMD GPU, .hsaco)"
+           amdgpu-gfx1100 | amdgpu-gfx1201 | amdgpu-gfx11-generic | amdgpu-gfx12-generic |\n\
+           amdgpu-gfx942 | amdgpu-gfx9-4-generic   (AMD GPU, .hsaco)"
     );
     process::exit(2);
 }

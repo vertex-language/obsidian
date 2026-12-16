@@ -80,6 +80,8 @@ GFX942 code runs on an Instinct MI325X (`gfx942`, wave64, ROCm 7 under PyTorch's
 and the `gfx9-4-generic` code objects there too. All the tests pass on the buffers the card
 left. Where its bytes differ from the simulator's, it is in the signs and payloads of NaNs, in
 the last digits of approximate functions, and in group memory a test reads without writing.
+40,000 random kernels (20,000 each of random control flow and random arithmetic) gave exactly
+the simulator's bytes.
 
 Kernels run with IEEE mode off. With it on, which is LLVM's default, GFX11's `v_min` and `v_max`
 return a signaling NaN instead of the other operand. GFX12 has no such mode.
@@ -95,7 +97,8 @@ the simulator now does what they do:
 Traps are not reported on the Radeon cards. Both machines ran under WSL2, where no trap handler is
 installed: on GFX12 the wave ends and HIP reports success, with stores missing; on GFX11 it halts
 and the program waits for it forever, as it does with the code LLVM writes for `llvm.trap`.
-Native Linux has not been tried.
+On the MI325X, which runs native Linux, a trap is reported: the runtime aborts the queue with
+`HSA_STATUS_ERROR_EXCEPTION`, naming the kernel.
 
 To run the tests' kernels on a GPU, which can be in another machine:
 
