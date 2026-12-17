@@ -348,3 +348,74 @@ fn test_x86_i8_i16_overflow_lowering() {
         );
     }
 }
+
+#[test]
+fn test_x86_select_zero_const_preserves_flags() {
+    use obsidian_isa_x86::{encode, Gpr};
+
+    // Force `zero`, `one`, and the `Select` result to spill/rematerialize by
+    // keeping 16 other GPR values live across the `Select`.
+    let mut f = ir::Function::export(
+        "select_zero_under_pressure",
+        &[ir::Type::I64],
+        &[ir::Type::I64],
+    );
+    let [v_in] = f.params();
+    let mut live = [v_in; 16];
+    for i in 1..16 {
+        live[i] = f.i64_add_imm(live[i - 1], i as i32);
+    }
+    let z0 = f.i64_const(0);
+    let one = f.i64_const(1);
+    let mut live2 = [v_in; 16];
+    for i in 1..16 {
+        live2[i] = f.i64_add_imm(live2[i - 1], (i + 20) as i32);
+    }
+    let cond = f.i64_cmp_imm(ir::IntCC::Eq, v_in, 6);
+    let sel = f.select(ir::Type::I64, cond, z0, one);
+
+    let mut acc = sel;
+    for v in live {
+        acc = f.i64_add(acc, v);
+    }
+    for v in live2 {
+        acc = f.i64_add(acc, v);
+    }
+    // Non-folding uses after `live`/`live2` so `z0` and `one` have the longest
+    // intervals and are spilled/rematerialized at `Select`.
+    acc = f.i64_sub(one, acc);
+    acc = f.i64_sub(z0, acc);
+    f.ret(&[acc]);
+
+    let compiled = compile_function(ir::Target::x86_64_linux(), &f);
+    let bad_xor_r10 = encode::xor32_rr(Gpr::R10, Gpr::R10);
+    let bad_xor_r11 = encode::xor32_rr(Gpr::R11, Gpr::R11);
+    let mov_zero_r10 = encode::mov32_ri(Gpr::R10, 0);
+    let mov_zero_r11 = encode::mov32_ri(Gpr::R11, 0);
+    // Verify the exact window between `cmp rdi, 6` and `cmove`:
+    // `mov r10d, 0` must be emitted (no flag-clobbering `xor r10d/r11d`).
+    let cmp_seq = encode::cmp64_ri(Gpr::Rdi, 6);
+    let cmp_pos = compiled
+        .code
+        .windows(cmp_seq.as_slice().len())
+        .position(|w| w == cmp_seq.as_slice())
+        .expect("expected cmp rdi, 6");
+    let after_cmp = &compiled.code[cmp_pos + cmp_seq.as_slice().len()..];
+    let cmov_pos = after_cmp
+        .windows(2)
+        .position(|w| w == [0x0F, 0x44])
+        .expect("expected cmove after cmp");
+    let between = &after_cmp[..cmov_pos];
+    assert!(
+        between.windows(mov_zero_r10.as_slice().len()).any(|w| w == mov_zero_r10.as_slice())
+            || between.windows(mov_zero_r11.as_slice().len()).any(|w| w == mov_zero_r11.as_slice()),
+        "expected flag-preserving `mov r10d/r11d, 0` between cmp and cmov: {:02X?}",
+        between
+    );
+    assert!(
+        !between.windows(bad_xor_r10.as_slice().len()).any(|w| w == bad_xor_r10.as_slice())
+            && !between.windows(bad_xor_r11.as_slice().len()).any(|w| w == bad_xor_r11.as_slice()),
+        "must not emit flag-clobbering `xor r10d/r11d` between cmp and cmov: {:02X?}",
+        between
+    );
+}

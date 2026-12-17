@@ -741,6 +741,17 @@ impl Fx<'_, '_> {
                 let d = self.defnew(v)?;
                 self.op(format!("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {d}, {a}, {b}, {c}"));
             }
+            N::MmaM16n8k16F32Bf16 => {
+                if self.cx.sm < 80 {
+                    return Err(self.err("nvptx.mma_m16n8k16.f32.bf16 requires sm_80 or newer"));
+                }
+                self.cx.need(Feature::MmaSm80);
+                let a = self.val(args[0])?;
+                let b = self.val(args[1])?;
+                let c = self.val(args[2])?;
+                let d = self.defnew(v)?;
+                self.op(format!("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {d}, {a}, {b}, {c}"));
+            }
             N::LdMatrixX1
             | N::LdMatrixX1Trans
             | N::LdMatrixX2

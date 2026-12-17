@@ -701,8 +701,8 @@ pub(super) fn lower_bitops(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::Ins
                     CondCode::NE
                 };
                 let dst = dst_gpr(ra, inst_val, Gpr::R10);
-                let if_true = load_val_gpr(code, func, ra, ir::Value(node.args[0]), Gpr::R10);
-                let if_false = load_val_gpr(code, func, ra, ir::Value(node.args[1]), Gpr::R11);
+                let if_true = load_val_gpr_preserve_flags(code, func, ra, ir::Value(node.args[0]), Gpr::R10);
+                let if_false = load_val_gpr_preserve_flags(code, func, ra, ir::Value(node.args[1]), Gpr::R11);
 
                 if dst == if_true {
                     // `dst` already holds `if_true` -> conditionally overwrite with `if_false` when `!cc`!

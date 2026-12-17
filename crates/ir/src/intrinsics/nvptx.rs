@@ -41,6 +41,8 @@ pub enum NvptxIntrinsic {
     CpAsyncWait0 = 269,
     /// `nvptx.cp_async.wait_1` (void; `sm_80`+, PTX 7.0+).
     CpAsyncWait1 = 270,
+    /// `nvptx.mma_m16n8k16.f32.bf16 %a_v128, %b_v64, %c_v128 -> v128` (`sm_80`+, PTX 7.0+).
+    MmaM16n8k16F32Bf16 = 271,
 }
 
 impl NvptxIntrinsic {
@@ -61,6 +63,7 @@ impl NvptxIntrinsic {
             268 => Some(Self::CpAsyncWaitAll),
             269 => Some(Self::CpAsyncWait0),
             270 => Some(Self::CpAsyncWait1),
+            271 => Some(Self::MmaM16n8k16F32Bf16),
             _ => None,
         }
     }
@@ -179,5 +182,12 @@ pub const CATALOG: &[IntrinsicDesc] = &[
         params: &[],
         ret: Type::Void,
         has_side_effects: true,
+    },
+    IntrinsicDesc {
+        id: NvptxIntrinsic::MmaM16n8k16F32Bf16 as u16,
+        name: "nvptx.mma_m16n8k16.f32.bf16",
+        params: &[Type::V128, Type::V64, Type::V128],
+        ret: Type::V128,
+        has_side_effects: false,
     },
 ];

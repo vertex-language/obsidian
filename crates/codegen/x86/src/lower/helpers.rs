@@ -308,6 +308,21 @@ pub(super) fn emit_materialize_const(code: &mut Vec<u8>, dst: Gpr, val: i64) {
     }
 }
 
+/// Materializes `val` into `dst` without modifying EFLAGS (uses `mov r32, 0`
+/// instead of `xor r32, r32` when `val == 0`).
+pub(super) fn emit_materialize_const_preserve_flags(code: &mut Vec<u8>, dst: Gpr, val: i64) {
+    if val >= 0 && val <= (u32::MAX as i64) {
+        // 5-byte `mov r32, imm32` (implicitly zero-extends to 64 bits and leaves EFLAGS untouched):
+        emit(code, encode::mov32_ri(dst, val as u32 as i32));
+    } else if val >= (i32::MIN as i64) && val <= (i32::MAX as i64) {
+        // 7-byte `mov r64, sign_ext_imm32`:
+        emit(code, encode::mov64_ri32(dst, val as i32));
+    } else {
+        // Full 10-byte `movabs r64, imm64`:
+        emit(code, encode::movabs64_ri64(dst, val));
+    }
+}
+
 pub(super) fn emit_single_block_arg_move(
     code: &mut Vec<u8>,
     func: &ir::Function,
@@ -598,6 +613,29 @@ pub(super) fn load_val_gpr(
     val: ir::Value,
     scratch: Gpr,
 ) -> Gpr {
+    load_val_gpr_impl(code, func, ra, val, scratch, false)
+}
+
+/// Like [`load_val_gpr`], but guaranteed not to modify EFLAGS (safe between a
+/// flag-setting `cmp`/`test` and a flag-consuming `cmovcc`/`setcc`/`jcc`).
+pub(super) fn load_val_gpr_preserve_flags(
+    code: &mut Vec<u8>,
+    func: &ir::Function,
+    ra: &RegAllocResult,
+    val: ir::Value,
+    scratch: Gpr,
+) -> Gpr {
+    load_val_gpr_impl(code, func, ra, val, scratch, true)
+}
+
+fn load_val_gpr_impl(
+    code: &mut Vec<u8>,
+    func: &ir::Function,
+    ra: &RegAllocResult,
+    val: ir::Value,
+    scratch: Gpr,
+    preserve_flags: bool,
+) -> Gpr {
     if let Some(reg) = ra.loc(val).as_x86_gpr() {
         return reg;
     }
@@ -619,7 +657,11 @@ pub(super) fn load_val_gpr(
     }
     if node.op == ir::Opcode::Const {
         let bits = func.const_bits(val).unwrap_or(0) as i64;
-        emit_materialize_const(code, scratch, bits);
+        if preserve_flags {
+            emit_materialize_const_preserve_flags(code, scratch, bits);
+        } else {
+            emit_materialize_const(code, scratch, bits);
+        }
         return scratch;
     }
     if let Some(sp_off) = ra.spill_sp_offset(val) {
