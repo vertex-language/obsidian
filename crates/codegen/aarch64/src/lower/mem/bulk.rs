@@ -205,38 +205,63 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                         None,
                     );
                 }
-                // Word 0: `cbz x0, +18` -> Word 18 (`ldp`)
-                emit(code, encode::cbz64_rel19(GprOrXzr::Gpr(Gpr::X0), 18));
-                // Word 1..2: if `dst <= src` (`X16 <= X17`), jump to forward loop (+10 -> Word 12)
-                emit(code, encode::cmp64_shifted(GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Gpr(Gpr::X17), Shift::NONE));
-                emit(code, encode::b_cond_rel19(CondCode::LS, 10));
-                // Word 3..11: backward copy loop (`dst > src`)
-                emit(code, encode::add64_shifted(GprOrXzr::Gpr(Gpr::X17), GprOrXzr::Gpr(Gpr::X17), GprOrXzr::Gpr(Gpr::X0), Shift::NONE));
-                emit(code, encode::add64_shifted(GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Gpr(Gpr::X0), Shift::NONE));
-                emit(code, encode::sub64_imm(GprOrSp::Gpr(Gpr::X17), GprOrSp::Gpr(Gpr::X17), 1, false));
-                emit(code, encode::sub64_imm(GprOrSp::Gpr(Gpr::X16), GprOrSp::Gpr(Gpr::X16), 1, false));
-                emit(code, encode::ldrb_uimm(GprOrXzr::Gpr(Gpr::X1), GprOrSp::Gpr(Gpr::X17), 0));
-                emit(code, encode::strb_uimm(GprOrXzr::Gpr(Gpr::X1), GprOrSp::Gpr(Gpr::X16), 0));
-                emit(code, encode::sub64_imm(GprOrSp::Gpr(Gpr::X0), GprOrSp::Gpr(Gpr::X0), 1, false));
-                emit(code, encode::cbnz64_rel19(GprOrXzr::Gpr(Gpr::X0), -5));
-                emit(code, encode::b_rel26(7));
-                // Word 12..17: forward copy loop (`dst <= src`)
-                emit(code, encode::ldrb_uimm(GprOrXzr::Gpr(Gpr::X1), GprOrSp::Gpr(Gpr::X17), 0));
-                emit(code, encode::strb_uimm(GprOrXzr::Gpr(Gpr::X1), GprOrSp::Gpr(Gpr::X16), 0));
-                emit(code, encode::add64_imm(GprOrSp::Gpr(Gpr::X17), GprOrSp::Gpr(Gpr::X17), 1, false));
-                emit(code, encode::add64_imm(GprOrSp::Gpr(Gpr::X16), GprOrSp::Gpr(Gpr::X16), 1, false));
-                emit(code, encode::sub64_imm(GprOrSp::Gpr(Gpr::X0), GprOrSp::Gpr(Gpr::X0), 1, false));
-                emit(code, encode::cbnz64_rel19(GprOrXzr::Gpr(Gpr::X0), -5));
-                // Word 18: restore `X0`, `X1`
+                // `X2` holds the second word of each 16-byte pair. It is saved
+                // after `len` is loaded, so the spill offset above stays right.
                 emit(
                     code,
-                    encode::ldp64_post(
-                        GprOrXzr::Gpr(Gpr::X0),
-                        GprOrXzr::Gpr(Gpr::X1),
-                        GprOrSp::Sp,
-                        pos16,
-                    ),
+                    encode::stp64_pre(GprOrXzr::Gpr(Gpr::X2), GprOrXzr::Xzr, GprOrSp::Sp, neg16),
                 );
+                let x0 = GprOrXzr::Gpr(Gpr::X0);
+                let x1 = GprOrXzr::Gpr(Gpr::X1);
+                let x2 = GprOrXzr::Gpr(Gpr::X2);
+                let sp0 = GprOrSp::Gpr(Gpr::X0);
+                let s16 = GprOrSp::Gpr(Gpr::X16);
+                let s17 = GprOrSp::Gpr(Gpr::X17);
+                let zero = PairOffset7::try_new_64(0).unwrap();
+                // Word 0: nothing to copy.
+                emit(code, encode::cbz64_rel19(x0, 33));
+                // Words 1..2: `dst > src` (unsigned) copies backward, so an
+                // overlapping move never reads bytes it already overwrote.
+                emit(code, encode::cmp64_shifted(GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Gpr(Gpr::X17), Shift::NONE));
+                emit(code, encode::b_cond_rel19(CondCode::HI, 14));
+                // Words 3..8: forward, 16 bytes at a time.
+                emit(code, encode::cmp64_imm(sp0, 16, false));
+                emit(code, encode::b_cond_rel19(CondCode::LO, 5));
+                emit(code, encode::ldp64_post(x1, x2, s17, pos16));
+                emit(code, encode::stp64_post(x1, x2, s16, pos16));
+                emit(code, encode::sub64_imm(sp0, sp0, 16, false));
+                emit(code, encode::b_rel26(-5));
+                // Words 9..15: forward tail, a byte at a time.
+                emit(code, encode::cbz64_rel19(x0, 24));
+                emit(code, encode::ldrb_uimm(x1, s17, 0));
+                emit(code, encode::strb_uimm(x1, s16, 0));
+                emit(code, encode::add64_imm(s17, s17, 1, false));
+                emit(code, encode::add64_imm(s16, s16, 1, false));
+                emit(code, encode::sub64_imm(sp0, sp0, 1, false));
+                emit(code, encode::b_rel26(-6));
+                // Words 16..17: backward, from the ends.
+                emit(code, encode::add64_shifted(GprOrXzr::Gpr(Gpr::X17), GprOrXzr::Gpr(Gpr::X17), x0, Shift::NONE));
+                emit(code, encode::add64_shifted(GprOrXzr::Gpr(Gpr::X16), GprOrXzr::Gpr(Gpr::X16), x0, Shift::NONE));
+                // Words 18..25: backward, 16 bytes at a time.
+                emit(code, encode::cmp64_imm(sp0, 16, false));
+                emit(code, encode::b_cond_rel19(CondCode::LO, 7));
+                emit(code, encode::sub64_imm(s17, s17, 16, false));
+                emit(code, encode::sub64_imm(s16, s16, 16, false));
+                emit(code, encode::ldp64_offset(x1, x2, s17, zero));
+                emit(code, encode::stp64_offset(x1, x2, s16, zero));
+                emit(code, encode::sub64_imm(sp0, sp0, 16, false));
+                emit(code, encode::b_rel26(-7));
+                // Words 26..32: backward tail, a byte at a time.
+                emit(code, encode::cbz64_rel19(x0, 7));
+                emit(code, encode::sub64_imm(s17, s17, 1, false));
+                emit(code, encode::sub64_imm(s16, s16, 1, false));
+                emit(code, encode::ldrb_uimm(x1, s17, 0));
+                emit(code, encode::strb_uimm(x1, s16, 0));
+                emit(code, encode::sub64_imm(sp0, sp0, 1, false));
+                emit(code, encode::b_rel26(-6));
+                // Words 33..34: restore `X2`, then `X0` and `X1`.
+                emit(code, encode::ldp64_post(x2, GprOrXzr::Xzr, GprOrSp::Sp, pos16));
+                emit(code, encode::ldp64_post(x0, x1, GprOrSp::Sp, pos16));
             }
         }
 
@@ -379,7 +404,7 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                     code,
                     encode::stp64_pre(
                         GprOrXzr::Gpr(Gpr::X0),
-                        GprOrXzr::Xzr,
+                        GprOrXzr::Gpr(Gpr::X1),
                         GprOrSp::Sp,
                         neg16,
                     ),
@@ -402,20 +427,28 @@ pub(super) fn lower_bulk_mem(ctx: LowerCtx<'_>, inst_val: ir::Value, node: ir::I
                         None,
                     );
                 }
-                emit(code, encode::cbz64_rel19(GprOrXzr::Gpr(Gpr::X0), 5));
-                emit(code, encode::strb_uimm(GprOrXzr::Gpr(Gpr::X17), GprOrSp::Gpr(Gpr::X16), 0));
-                emit(code, encode::add64_imm(GprOrSp::Gpr(Gpr::X16), GprOrSp::Gpr(Gpr::X16), 1, false));
-                emit(code, encode::sub64_imm(GprOrSp::Gpr(Gpr::X0), GprOrSp::Gpr(Gpr::X0), 1, false));
-                emit(code, encode::cbnz64_rel19(GprOrXzr::Gpr(Gpr::X0), -3));
-                emit(
-                    code,
-                    encode::ldp64_post(
-                        GprOrXzr::Gpr(Gpr::X0),
-                        GprOrXzr::Xzr,
-                        GprOrSp::Sp,
-                        pos16,
-                    ),
-                );
+                // Broadcast the byte into all 8 bytes of `X1`.
+                let x0 = GprOrXzr::Gpr(Gpr::X0);
+                let x1 = GprOrXzr::Gpr(Gpr::X1);
+                let sp0 = GprOrSp::Gpr(Gpr::X0);
+                let s16 = GprOrSp::Gpr(Gpr::X16);
+                emit(code, encode::uxtb(x1, GprOrXzr::Gpr(Gpr::X17)));
+                emit(code, encode::orr64_shifted(x1, x1, x1, Shift::lsl(8)));
+                emit(code, encode::orr64_shifted(x1, x1, x1, Shift::lsl(16)));
+                emit(code, encode::orr64_shifted(x1, x1, x1, Shift::lsl(32)));
+                // Words 0..4: 16 bytes at a time.
+                emit(code, encode::cmp64_imm(sp0, 16, false));
+                emit(code, encode::b_cond_rel19(CondCode::LO, 4));
+                emit(code, encode::stp64_post(x1, x1, s16, pos16));
+                emit(code, encode::sub64_imm(sp0, sp0, 16, false));
+                emit(code, encode::b_rel26(-4));
+                // Words 5..9: the tail, a byte at a time.
+                emit(code, encode::cbz64_rel19(x0, 5));
+                emit(code, encode::strb_uimm(x1, s16, 0));
+                emit(code, encode::add64_imm(s16, s16, 1, false));
+                emit(code, encode::sub64_imm(sp0, sp0, 1, false));
+                emit(code, encode::b_rel26(-4));
+                emit(code, encode::ldp64_post(x0, x1, GprOrSp::Sp, pos16));
             }
         }
 

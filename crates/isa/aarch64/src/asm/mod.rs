@@ -13,6 +13,7 @@ use crate::encode;
 
 mod inst;
 mod parse;
+mod simd;
 
 use self::inst::assemble_inst;
 use self::parse::*;

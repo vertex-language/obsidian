@@ -40,6 +40,10 @@ pub(super) fn assemble_inst(
         Ok((g, r.is_32()))
     };
 
+    if let Some(r) = super::simd::assemble_simd(line, &mnem, &ops, bytes) {
+        return r;
+    }
+
     // Conditional branch `b.<cond> label` / `b<cond> label`:
     if let Some(cc_str) = mnem.strip_prefix("b.") {
         let cc = parse_cond(cc_str).ok_or_else(|| AsmError::new(line, format!("unknown cond `{cc_str}`")))?;
